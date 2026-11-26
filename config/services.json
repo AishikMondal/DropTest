@@ -1,0 +1,16 @@
+{
+  "services": {
+    "checkout": {
+      "url": "http://checkout:8000",
+      "description": "Synthetic checkout that calls Payment and Inventory through the gateway"
+    },
+    "payment": {
+      "url": "http://payment:8000",
+      "description": "Synthetic payment service"
+    },
+    "inventory": {
+      "url": "http://inventory:8000",
+      "description": "Synthetic inventory service"
+    }
+  }
+}

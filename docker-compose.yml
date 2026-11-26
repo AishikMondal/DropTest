@@ -1,0 +1,107 @@
+name: chaospilot
+
+services:
+  payment:
+    build: ./sample-app/payment
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    networks:
+      - internal
+    restart: unless-stopped
+
+  inventory:
+    build: ./sample-app/inventory
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    networks:
+      - internal
+    restart: unless-stopped
+
+  gateway:
+    build: ./fault-engine
+    environment:
+      SERVICE_REGISTRY: /config/services.json
+      GATEWAY_CONTROL_TOKEN: ${GATEWAY_CONTROL_TOKEN:?Set GATEWAY_CONTROL_TOKEN in .env}
+      GATEWAY_UPSTREAM_TIMEOUT_SECONDS: "5"
+    volumes:
+      - ./config:/config:ro
+    expose:
+      - "8080"
+    depends_on:
+      payment:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/internal/health', timeout=2)"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    networks:
+      - internal
+    restart: unless-stopped
+
+  checkout:
+    build: ./sample-app/checkout
+    environment:
+      GATEWAY_URL: http://gateway:8080
+      CHECKOUT_DEPENDENCY_TIMEOUT_MS: "4000"
+    expose:
+      - "8000"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    networks:
+      - internal
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      SERVICE_REGISTRY: /config/services.json
+      GATEWAY_URL: http://gateway:8080
+      OPERATOR_TOKEN: ${OPERATOR_TOKEN:?Set OPERATOR_TOKEN in .env}
+    volumes:
+      - ./config:/config:ro
+      - ./tests/integration:/tests:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    expose:
+      - "8000"
+    depends_on:
+      gateway:
+        condition: service_healthy
+      checkout:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    networks:
+      - internal
+    restart: unless-stopped
+
+networks:
+  internal:
+    driver: bridge
