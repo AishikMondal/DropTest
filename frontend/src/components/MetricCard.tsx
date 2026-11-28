@@ -22,13 +22,13 @@ export function MetricCard({
   }[tone];
 
   return (
-    <div className="rounded-xl border border-line bg-panel p-4">
+    <div className="rounded-2xl bg-panel p-5">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-        {icon ? <span className="text-slate-500">{icon}</span> : null}
+        <p className="text-sm font-medium text-slate-400">{label}</p>
+        {icon ? <span className="text-slate-400">{icon}</span> : null}
       </div>
-      <p className={`mt-2 text-2xl font-semibold tabular-nums ${toneClass}`}>{value}</p>
-      {hint ? <p className="mt-1 text-xs text-slate-500">{hint}</p> : null}
+      <p className={`mt-2 text-[28px] font-semibold leading-tight tracking-[-0.02em] tabular-nums ${toneClass}`}>{value}</p>
+      {hint ? <p className="mt-1 text-xs text-slate-400">{hint}</p> : null}
     </div>
   );
 }

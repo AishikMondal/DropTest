@@ -1,10 +1,10 @@
-import { Activity, FlaskConical, History, KeyRound, LayoutDashboard, Radar } from "lucide-react";
-import { NavLink, Outlet } from "react-router-dom";
+import { FlaskConical, History, KeyRound, LayoutDashboard, Radar } from "lucide-react";
+import { Link, NavLink, Outlet } from "react-router-dom";
 import { useOperatorToken } from "../hooks/useOperatorToken";
 import { TokenDialog } from "./TokenDialog";
 
 const NAV = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/sandbox", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/create", label: "Create experiment", icon: FlaskConical, end: false },
   { to: "/history", label: "History", icon: History, end: false },
 ];
@@ -14,39 +14,34 @@ export function Layout() {
 
   return (
     <div className="min-h-screen bg-ink text-slate-200">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-violet-600 focus:px-4 focus:py-2 focus:text-sm focus:text-white"
+      >
+        Skip to content
+      </a>
       <div className="mx-auto flex min-h-screen max-w-[1500px] flex-col lg:flex-row">
-        <aside className="border-b border-line bg-panel/60 px-4 py-4 lg:w-60 lg:shrink-0 lg:border-b-0 lg:border-r lg:px-5 lg:py-6">
+        <aside className="bg-panel/50 px-4 py-4 lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-64 lg:shrink-0 lg:flex-col lg:px-5 lg:py-7">
           <div className="flex items-center justify-between lg:block">
-            <div className="flex items-center gap-2.5">
-              <span className="rounded-lg bg-violet-600 p-1.5 text-white">
+            <Link to="/" className="group flex items-center gap-3 rounded-lg" aria-label="ChaosPilot home">
+              <span className="rounded-lg bg-violet-600 p-2 text-white transition group-hover:bg-violet-500">
                 <Radar size={18} />
               </span>
-              <div>
-                <p className="text-sm font-semibold tracking-tight text-slate-100">ChaosPilot</p>
-                <p className="text-[10px] uppercase tracking-[0.18em] text-slate-500">chaos engineering</p>
-              </div>
-            </div>
+              <span>
+                <span className="block text-[15px] font-semibold tracking-[-0.01em] text-slate-50">ChaosPilot</span>
+                <span className="block text-xs text-slate-400">Local sandbox</span>
+              </span>
+            </Link>
             <button
               onClick={openTokenDialog}
-              className="rounded-lg border border-line p-2 text-slate-400 hover:text-slate-200 lg:hidden"
+              className="rounded-lg p-2.5 text-slate-300 transition hover:bg-white/5 hover:text-white lg:hidden"
               aria-label="Operator token"
             >
-              <KeyRound size={16} />
+              <KeyRound size={17} />
             </button>
           </div>
 
-          <div className="mt-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2.5">
-            <div className="flex items-center gap-2">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-              </span>
-              <p className="text-xs font-semibold text-emerald-300">Local Sandbox</p>
-            </div>
-            <p className="mt-1 text-[11px] text-emerald-200/50">127.0.0.1 · isolated Docker network</p>
-          </div>
-
-          <nav className="mt-5 flex gap-1 overflow-x-auto lg:flex-col">
+          <nav className="mt-5 flex gap-1 overflow-x-auto lg:mt-10 lg:flex-col" aria-label="Sandbox">
             {NAV.map((item) => {
               const Icon = item.icon;
               return (
@@ -55,36 +50,36 @@ export function Layout() {
                   to={item.to}
                   end={item.end}
                   className={({ isActive }) =>
-                    `flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors ${
+                    `relative flex items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2.5 text-sm transition-colors ${
                       isActive
-                        ? "bg-violet-500/10 text-violet-300"
-                        : "text-slate-400 hover:bg-raised hover:text-slate-200"
+                        ? "bg-white/[0.06] font-medium text-white before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-violet-400"
+                        : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-100"
                     }`
                   }
                 >
-                  <Icon size={16} />
+                  <Icon size={17} />
                   {item.label}
                 </NavLink>
               );
             })}
           </nav>
 
-          <div className="mt-4 hidden border-t border-line pt-4 lg:block">
+          <div className="mt-auto hidden lg:block">
             <button
               onClick={openTokenDialog}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-400 hover:bg-raised hover:text-slate-200"
+              className="flex w-full items-center gap-3 rounded-lg bg-white/[0.03] px-3 py-3 text-sm text-slate-300 transition hover:bg-white/[0.06] hover:text-white active:scale-[0.99]"
             >
-              <KeyRound size={14} />
+              <KeyRound size={16} />
               <span className="flex-1 text-left">{token ? "Operator token set" : "Set operator token"}</span>
-              <span className={`h-1.5 w-1.5 rounded-full ${token ? "bg-emerald-400" : "bg-amber-400"}`} />
+              <span className={`h-2 w-2 rounded-full ${token ? "bg-emerald-400" : "bg-amber-400"}`} aria-hidden="true" />
             </button>
-            <p className="mt-3 flex items-center gap-1.5 px-3 text-[11px] text-slate-600">
-              <Activity size={12} /> Six containers · local only
+            <p className="mt-3 px-3 text-xs text-slate-400">
+              {token ? "Kept in memory. Cleared on refresh." : "Needed to start or read experiments."}
             </p>
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-9">
           <Outlet />
         </main>
       </div>

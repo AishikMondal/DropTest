@@ -8,7 +8,6 @@ export default {
         panel: "#111118",
         raised: "#17171f",
         line: "#262631",
-        violet: "#8b5cf6",
         healthy: "#34d399",
         degraded: "#fbbf24",
         failure: "#f87171",
