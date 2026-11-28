@@ -3,8 +3,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 
 /**
- * Shown instead of a fake sign-in. GitHub sign-in needs a GitHub App and a
- * backend OAuth flow (V2 identity-import module), which do not exist yet.
+ * Shown instead of a fake sign-in when the server has no GitHub App configured.
  */
 export function GithubNotice({
   open,
@@ -52,9 +51,9 @@ export function GithubNotice({
           GitHub sign-in is not connected yet.
         </h2>
         <p className="lp-notice-text">
-          It needs a GitHub App and a sign-in flow on the backend, which are the first part of V2. Nothing was sent to
-          GitHub.
-          {repo ? ` Once it ships, you will be able to import ${repo} at a pinned commit.` : ""}
+          This server has no GitHub App configured. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and GITHUB_APP_SLUG in
+          .env and restart the backend. Nothing was sent to GitHub.
+          {repo ? ` After that you can pick ${repo} and pin it to a commit.` : ""}
         </p>
         <p className="lp-notice-text">The local sandbox runs the same experiments on three sample services today.</p>
         <div className="lp-notice-actions">

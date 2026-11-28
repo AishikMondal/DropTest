@@ -36,11 +36,17 @@ export function LiveExperiment() {
   const [stopping, setStopping] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [, setTick] = useState(0);
+  // Without the operator token, the GitHub session can still read the user's own runs.
+  const [needsToken, setNeedsToken] = useState(false);
+
+  useEffect(() => {
+    if (token) setNeedsToken(false);
+  }, [token]);
 
   const active = experiment?.status === "pending" || experiment?.status === "running";
 
   const load = useCallback(async () => {
-    if (!token || !id) return;
+    if (!id) return;
     try {
       const [detail, obs] = await Promise.all([
         api.getExperiment(token, id),
@@ -51,7 +57,8 @@ export function LiveExperiment() {
       setError(null);
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
-        openTokenDialog();
+        if (token) openTokenDialog();
+        else setNeedsToken(true);
       } else {
         setError(caught instanceof Error ? caught.message : "Could not load experiment");
       }
@@ -60,7 +67,12 @@ export function LiveExperiment() {
     }
   }, [token, id, openTokenDialog]);
 
-  usePolling(load, 1000, Boolean(token && id) && (active || loading), [token, id, active, loading]);
+  usePolling(
+    load,
+    1000,
+    Boolean(id) && !needsToken && (active || loading || !experiment),
+    [token, id, active, loading, needsToken],
+  );
 
   useEffect(() => {
     if (!active) return;
@@ -69,7 +81,7 @@ export function LiveExperiment() {
   }, [active]);
 
   const stop = async () => {
-    if (!token || !id) return;
+    if (!id) return;
     setStopping(true);
     try {
       await api.stopExperiment(token, id);
@@ -82,7 +94,7 @@ export function LiveExperiment() {
     }
   };
 
-  if (!token) {
+  if (!token && needsToken) {
     return (
       <div className="rounded-xl border border-line bg-panel p-6">
         <h1 className="text-lg font-semibold text-slate-100">Live experiment</h1>
@@ -145,6 +157,14 @@ export function LiveExperiment() {
           </Link>
           <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-100">{experiment.name}</h1>
           <p className="font-mono text-xs text-slate-500">{experiment.id}</p>
+          {experiment.project && experiment.commit_sha ? (
+            <p className="mt-1 text-sm text-slate-300">
+              {experiment.project} @{" "}
+              <span className="font-mono text-emerald-300" title={experiment.commit_sha}>
+                {experiment.commit_sha.slice(0, 7)}
+              </span>
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge value={experiment.phase ?? experiment.status} />

@@ -59,6 +59,10 @@ export interface Experiment {
   report?: ExperimentReport | null;
   phase?: Phase;
   duration_seconds?: number;
+  // V2: set when the experiment ran an imported commit instead of the sample checkout.
+  import_id?: string | null;
+  project?: string | null;
+  commit_sha?: string | null;
 }
 
 export interface ExperimentList {
@@ -97,4 +101,43 @@ export interface CreateExperimentPayload {
   fault_type: FaultType;
   params: Record<string, number>;
   duration_seconds: number;
+  import_id?: string;
+}
+
+// V2: GitHub sign-in and repository selection (contracts/api.md, "V2 slice 1").
+export interface AuthMe {
+  configured: boolean;
+  authenticated: boolean;
+  install_url: string | null;
+  user: { login: string; name: string | null; avatar_url: string | null } | null;
+}
+
+export interface GithubRepository {
+  owner: string;
+  name: string;
+  full_name: string;
+  private: boolean;
+  default_branch: string;
+}
+
+export interface ResolvedCommit {
+  owner: string;
+  repo: string;
+  branch: string;
+  sha: string;
+  message: string;
+  committed_at: string | null;
+}
+
+export interface GithubImport {
+  id: string;
+  project: string;
+  owner: string;
+  repo: string;
+  sha: string;
+  status: "ready" | "unsupported";
+  reason: string | null;
+  file_count: number;
+  size_bytes: number;
+  created_at: string;
 }

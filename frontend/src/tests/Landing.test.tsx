@@ -84,3 +84,37 @@ describe("Landing page", () => {
     expect(await screen.findByText(/sandbox offline/i)).toBeInTheDocument();
   });
 });
+
+describe("Landing page with GitHub configured", () => {
+  function stubAuth(me: unknown) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/me") return response(me);
+        return response({ services: [] });
+      }),
+    );
+  }
+
+  it("signs in through the backend when GitHub is configured", async () => {
+    stubAuth({ configured: true, authenticated: false, install_url: null, user: null });
+    renderLanding();
+
+    const link = await screen.findByRole("link", { name: /sign in with github/i });
+    expect(link).toHaveAttribute("href", "/api/v1/auth/github/login");
+  });
+
+  it("goes straight to the workspace when already signed in", async () => {
+    stubAuth({
+      configured: true,
+      authenticated: true,
+      install_url: null,
+      user: { login: "octo", name: "Octo Cat", avatar_url: null },
+    });
+    renderLanding();
+
+    const link = await screen.findByRole("link", { name: /open your workspace/i });
+    expect(link).toHaveAttribute("href", "/workspace");
+  });
+});

@@ -12,6 +12,10 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from experiment_manager import ConflictError, ExperimentManager, NotFoundError
+import github_auth
+from github_auth import router as github_router
+import imports
+from imports import router as imports_router
 
 REGISTRY_PATH = Path(os.getenv("SERVICE_REGISTRY", "/config/services.json"))
 GATEWAY_URL = os.getenv("GATEWAY_URL", "http://gateway:8080").rstrip("/")
@@ -26,6 +30,8 @@ def load_registry():
 registry = load_registry()
 app = FastAPI(title="ChaosPilot backend", version="1.0.0")
 manager = ExperimentManager(registry)
+app.include_router(github_router)
+app.include_router(imports_router)
 
 
 class TransactionRequest(BaseModel):
@@ -38,15 +44,47 @@ class ExperimentCreateRequest(BaseModel):
     fault_type: str
     params: dict = Field(default_factory=dict)
     duration_seconds: int
+    import_id: str | None = None
+
+
+def _is_operator(x_operator_token: str | None) -> bool:
+    return bool(OPERATOR_TOKEN and x_operator_token and secrets.compare_digest(x_operator_token, OPERATOR_TOKEN))
 
 
 def require_operator(x_operator_token: str | None = Header(default=None)):
-    if (
-        not OPERATOR_TOKEN
-        or not x_operator_token
-        or not secrets.compare_digest(x_operator_token, OPERATOR_TOKEN)
-    ):
+    if not _is_operator(x_operator_token):
         raise HTTPException(status_code=401, detail="operator token required")
+
+
+class Reader:
+    """Who is reading experiments: the operator sees everything, a GitHub user sees only their own runs."""
+
+    def __init__(self, login: str | None):
+        self.login = login
+
+    @property
+    def is_operator(self) -> bool:
+        return self.login is None
+
+    def may_see(self, experiment: dict) -> bool:
+        return self.is_operator or (bool(experiment.get("github_login")) and experiment["github_login"] == self.login)
+
+
+def experiment_reader(request: Request, x_operator_token: str | None = Header(default=None)) -> Reader:
+    if _is_operator(x_operator_token):
+        return Reader(None)
+    session = github_auth._load_session(request)
+    if session is None:
+        raise HTTPException(status_code=401, detail="operator token or GitHub sign-in required")
+    return Reader(session.login)
+
+
+def visible_experiment(experiment_id: str, reader: Reader) -> dict:
+    exp = manager.get_experiment(experiment_id)
+    # Someone else's run looks exactly like a missing one.
+    if not exp or not reader.may_see(exp):
+        raise HTTPException(status_code=404, detail="experiment not found")
+    return exp
 
 
 async def call_gateway(service, path, method="GET", payload=None):
@@ -110,10 +148,29 @@ def operator_status():
     return {"authorized": True, "role": "operator", "api_prefix": "/api/v1"}
 
 
-@app.post("/api/v1/experiments", dependencies=[Depends(require_operator)], status_code=201)
-async def create_experiment(request: ExperimentCreateRequest, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+@app.post("/api/v1/experiments", status_code=201)
+async def create_experiment(
+    request: ExperimentCreateRequest,
+    http_request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    x_operator_token: str | None = Header(default=None),
+):
+    payload = request.model_dump()
+    if payload.get("import_id") is None:
+        # V1 sample-checkout experiments stay operator-only.
+        payload.pop("import_id", None)
+        require_operator(x_operator_token)
+    else:
+        # Imported code runs for the signed-in user who consented to run that repository.
+        session = github_auth._load_session(http_request)
+        if session is None:
+            raise HTTPException(status_code=401, detail="sign in with GitHub to run an imported commit")
+        found = imports.get_import(str(payload["import_id"]))
+        if found and not imports.has_consent(session.user_id, found["owner"], found["repo"]):
+            raise HTTPException(status_code=403, detail=f"confirm that ChaosPilot may run {found['project']} first")
+        payload["github_login"] = session.login
     try:
-        exp = await manager.create_experiment(request.model_dump(), idempotency_key=idempotency_key)
+        exp = await manager.create_experiment(payload, idempotency_key=idempotency_key)
         return exp
     except ConflictError as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
@@ -121,31 +178,35 @@ async def create_experiment(request: ExperimentCreateRequest, idempotency_key: s
         raise HTTPException(status_code=400, detail=str(e)) from None
 
 
-@app.get("/api/v1/experiments", dependencies=[Depends(require_operator)])
-def list_experiments(limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0)):
-    items = manager.list_experiments(limit=limit, offset=offset)
+@app.get("/api/v1/experiments")
+def list_experiments(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    reader: Reader = Depends(experiment_reader),
+):
+    items = manager.list_experiments(limit=limit, offset=offset, github_login=reader.login)
     return {"experiments": items, "limit": limit, "offset": offset, "count": len(items)}
 
 
-@app.get("/api/v1/experiments/{experiment_id}", dependencies=[Depends(require_operator)])
-def get_experiment(experiment_id: str):
-    exp = manager.get_experiment(experiment_id)
-    if not exp:
-        raise HTTPException(status_code=404, detail="experiment not found")
-    return exp
+@app.get("/api/v1/experiments/{experiment_id}")
+def get_experiment(experiment_id: str, reader: Reader = Depends(experiment_reader)):
+    return visible_experiment(experiment_id, reader)
 
 
-@app.get("/api/v1/experiments/{experiment_id}/observations", dependencies=[Depends(require_operator)])
-def get_experiment_observations(experiment_id: str, phase: str | None = Query(default=None)):
-    exp = manager.get_experiment(experiment_id)
-    if not exp:
-        raise HTTPException(status_code=404, detail="experiment not found")
+@app.get("/api/v1/experiments/{experiment_id}/observations")
+def get_experiment_observations(
+    experiment_id: str,
+    phase: str | None = Query(default=None),
+    reader: Reader = Depends(experiment_reader),
+):
+    visible_experiment(experiment_id, reader)
     obs = manager.get_observations(experiment_id, phase=phase)
     return {"experiment_id": experiment_id, "phase": phase, "observations": obs, "count": len(obs)}
 
 
-@app.post("/api/v1/experiments/{experiment_id}/stop", dependencies=[Depends(require_operator)])
-async def stop_experiment(experiment_id: str):
+@app.post("/api/v1/experiments/{experiment_id}/stop")
+async def stop_experiment(experiment_id: str, reader: Reader = Depends(experiment_reader)):
+    visible_experiment(experiment_id, reader)
     try:
         exp = await manager.stop_experiment(experiment_id)
         return exp

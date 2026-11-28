@@ -52,6 +52,7 @@ services:
       start_period: 20s
     networks:
       - internal
+      - sandbox
     restart: unless-stopped
 
   checkout:
@@ -82,10 +83,21 @@ services:
       DATABASE_PATH: ${DATABASE_PATH:-/data/chaospilot.db}
       OPERATOR_TOKEN: ${OPERATOR_TOKEN:?Set OPERATOR_TOKEN in .env}
       GATEWAY_CONTROL_TOKEN: ${GATEWAY_CONTROL_TOKEN:?Set GATEWAY_CONTROL_TOKEN in .env}
+      # V2 GitHub App sign-in. Optional; blank values keep V1 behaviour.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://127.0.0.1:3000}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # V2 runner for imported commits.
+      RUNNER_URL: http://runner:9000
+      RUNNER_CONTROL_TOKEN: ${RUNNER_CONTROL_TOKEN:?Set RUNNER_CONTROL_TOKEN in .env}
     volumes:
       - ./config:/config:ro
       - ./tests/integration:/tests:ro
+      - ./fixtures:/fixtures:ro
       - chaospilot-data:/data
+      - chaospilot-imports:/imports
     ports:
       - "127.0.0.1:8000:8000"
     expose:
@@ -104,6 +116,44 @@ services:
     networks:
       - internal
       - access
+      - sandbox
+    restart: unless-stopped
+
+  # V2: runs one imported, allowlisted commit at a time. Internal network only,
+  # non-root, read-only root, no capabilities, imports mounted read-only.
+  runner:
+    build: ./runner
+    # Set RUNNER_RUNTIME=runsc on a public server with gVisor installed for a kernel boundary.
+    runtime: ${RUNNER_RUNTIME:-runc}
+    environment:
+      RUNNER_CONTROL_TOKEN: ${RUNNER_CONTROL_TOKEN:?Set RUNNER_CONTROL_TOKEN in .env}
+    volumes:
+      - chaospilot-imports:/imports:ro
+    expose:
+      - "9000"
+      - "8100"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 128
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/internal/health', timeout=2)"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+    # Sandbox network only: the gateway and the backend, never the services behind the gateway.
+    networks:
+      - sandbox
     restart: unless-stopped
 
   frontend:
@@ -127,8 +177,12 @@ networks:
   internal:
     driver: bridge
     internal: true
+  sandbox:
+    driver: bridge
+    internal: true
   access:
     driver: bridge
 
 volumes:
   chaospilot-data:
+  chaospilot-imports:

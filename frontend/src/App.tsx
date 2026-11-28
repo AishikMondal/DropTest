@@ -6,6 +6,7 @@ import { History } from "./pages/History";
 import { Landing } from "./pages/Landing";
 import { LiveExperiment } from "./pages/LiveExperiment";
 import { Overview } from "./pages/Overview";
+import { Workspace } from "./pages/Workspace";
 
 export default function App() {
   return (
@@ -19,6 +20,7 @@ export default function App() {
             <Route path="/experiments/:id" element={<LiveExperiment />} />
             <Route path="/history" element={<History />} />
           </Route>
+          <Route path="/workspace" element={<Workspace />} />
           <Route path="*" element={<Landing />} />
         </Routes>
       </BrowserRouter>
