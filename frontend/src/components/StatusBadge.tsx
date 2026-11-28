@@ -20,7 +20,7 @@ const TONES: Record<string, string> = {
 export function StatusBadge({ value, label }: { value: string; label?: string }) {
   const tone = TONES[value] ?? TONES.unknown;
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${tone}`}>
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium ${tone}`}>
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {label ?? value}
     </span>

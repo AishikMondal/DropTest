@@ -33,7 +33,7 @@ page.on("console", (msg) => { if (msg.type() === "error") consoleErrors.push(msg
 page.on("pageerror", (err) => pageErrors.push(String(err)));
 
 try {
-  await page.goto(base, { waitUntil: "networkidle" });
+  await page.goto(`${base}/sandbox`, { waitUntil: "networkidle" });
   await page.getByText("ChaosPilot").first().waitFor();
   await page.waitForTimeout(1500); // let health cards settle
   await page.screenshot({ path: join(shots, "overview.png"), fullPage: true });

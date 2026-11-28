@@ -25,6 +25,9 @@ data/
 *.db-wal
 *.log
 
+# Design tool working files
+.taste-skill/
+
 # Editor / OS
 .vscode/
 .idea/

@@ -36,7 +36,7 @@ async function enterToken() {
 }
 
 try {
-  await page.goto(base, { waitUntil: "networkidle" });
+  await page.goto(`${base}/sandbox`, { waitUntil: "networkidle" });
   await page.getByText("3/3").waitFor();
   await page.screenshot({ path: join(shots, "overview.png"), fullPage: true });
 

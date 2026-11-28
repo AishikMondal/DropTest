@@ -3,6 +3,7 @@ import { Layout } from "./components/Layout";
 import { OperatorTokenProvider } from "./hooks/useOperatorToken";
 import { CreateExperiment } from "./pages/CreateExperiment";
 import { History } from "./pages/History";
+import { Landing } from "./pages/Landing";
 import { LiveExperiment } from "./pages/LiveExperiment";
 import { Overview } from "./pages/Overview";
 
@@ -11,13 +12,14 @@ export default function App() {
     <OperatorTokenProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="/" element={<Landing />} />
           <Route element={<Layout />}>
-            <Route path="/" element={<Overview />} />
+            <Route path="/sandbox" element={<Overview />} />
             <Route path="/create" element={<CreateExperiment />} />
             <Route path="/experiments/:id" element={<LiveExperiment />} />
             <Route path="/history" element={<History />} />
-            <Route path="*" element={<Overview />} />
           </Route>
+          <Route path="*" element={<Landing />} />
         </Routes>
       </BrowserRouter>
     </OperatorTokenProvider>

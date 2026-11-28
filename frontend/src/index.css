@@ -28,3 +28,32 @@ body {
 ::selection {
   background: rgba(139, 92, 246, 0.35);
 }
+
+html {
+  scroll-behavior: smooth;
+}
+
+/* Traffic moving along topology connectors (used via motion-safe: only). */
+@keyframes flow-x {
+  from {
+    transform: translateX(-12px);
+  }
+  to {
+    transform: translateX(48px);
+  }
+}
+
+@keyframes flow-y {
+  from {
+    transform: translateY(-8px);
+  }
+  to {
+    transform: translateY(24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
