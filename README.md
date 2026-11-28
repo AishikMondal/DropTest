@@ -1,43 +1,105 @@
 # ChaosPilot
 
-Local-only resilience testing for small HTTP services. ChaosPilot will inject controlled failures into explicitly configured sample services and record how the system behaves before, during and after each experiment.
+ChaosPilot is a local-only resilience testing sandbox. It injects controlled HTTP-level faults into explicitly configured synthetic microservices and records how the system behaves before, during and after each experiment.
 
-**Status: Phase 1 — core application (complete and verified).** Phase 0 foundation is complete. See [docs/development-plan.md](docs/development-plan.md).
+**Status: Phase 5 — final verification and demo readiness (complete).** See [docs/development-plan.md](docs/development-plan.md) and [docs/demo-guide.md](docs/demo-guide.md).
 
-## Layout
+> ChaosPilot performs controlled HTTP-level fault injection in a local synthetic microservice sandbox. It is **not** production infrastructure chaos engineering.
 
-| Path | Purpose |
-| --- | --- |
-| `frontend/` | Future dashboard (React, TypeScript, Vite, Tailwind, Recharts) on port `3000` |
-| `backend/` | FastAPI public API on `127.0.0.1:8000`; only host-published container |
-| `fault-engine/` | Internal pass-through gateway on `8080`; becomes fault injector in Phase 2 |
-| `sample-app/` | Checkout, Payment and Inventory services |
-| `config/services.json` | Fixed service registry / allowlist |
-| `contracts/` | Public API, gateway boundary and database schema |
-| `tests/integration/` | Cross-container integration tests |
-| `docs/` | Phase plan |
+## What it does
 
-## Current Phase 1 behaviour
+- Runs 6 local Docker containers: frontend, backend, gateway, checkout, payment, inventory.
+- The browser talks only to the frontend/backend on localhost. The frontend never calls the gateway.
+- Checkout calls Payment and Inventory through the internal gateway. The gateway only proxies allowlisted service names from `config/services.json`.
+- Supported fault types: `LATENCY`, `TIMEOUT`, `UNAVAILABLE` (HTTP 503). Targets: `payment` or `inventory`.
+- One active experiment at a time. Gateway owns fault expiry. SQLite persists experiment history in a Docker volume.
 
-- Backend exposes `/health`, `/api/v1/services`, per-service health and a synthetic checkout endpoint.
-- Checkout calls Payment and Inventory **through the gateway** and returns their real outcomes.
-- Gateway proxies only allowlisted service names from `config/services.json`; it never accepts a destination URL.
-- Operator-protected public APIs use `X-Operator-Token`; gateway control uses the separate `X-Gateway-Control-Token`.
+## Prerequisites
 
-Fault injection, experiments, metrics persistence and the frontend are intentionally **not** implemented yet.
+- Docker Engine + Docker Compose v2
+- A local `.env` file (copy from `.env.example` and set tokens)
+- For browser E2E/dev: Node.js 22+ and Chrome installed
+
+## Quick start
+
+```powershell
+copy .env.example .env
+# Edit .env: set OPERATOR_TOKEN and GATEWAY_CONTROL_TOKEN to long random values
+
+docker compose up --build -d --wait
+```
+
+Open the dashboard: <http://127.0.0.1:3000>
+
+The backend API is also on <http://127.0.0.1:8000>. Internal services (gateway 8080, checkout/payment/inventory 8000) are not published to the host.
+
+## Operator token
+
+Protected experiment APIs require `X-Operator-Token`. In the dashboard, click **Set operator token** and paste the value from your local `.env`. The token is kept in browser memory only — not localStorage, not sessionStorage, not bundled.
+
+## Shutdown / restart
+
+```powershell
+# Stop containers (preserves SQLite volume/history)
+docker compose down
+
+# Start again
+docker compose up -d --wait
+
+# Offline demo start (no build, no pull, preserves volume)
+docker compose up -d --no-build --pull never --wait
+```
+
+Never run `docker compose down -v`, Docker system prune, or destructive database cleanup unless you intentionally want to erase local history.
 
 ## Safety rules (non-negotiable)
 
 - Faults may only target services in `config/services.json` (`checkout`, `payment`, `inventory`); no arbitrary or external URLs.
-- V1 fault types: `LATENCY`, `TIMEOUT`, `UNAVAILABLE` (HTTP 503).
+- V1 fault types: `LATENCY`, `TIMEOUT`, `UNAVAILABLE`.
 - Maximum fault duration: `120` seconds. Checkout dependency timeout: `4000` ms.
-- Only one experiment may be active at a time (enforced in Phase 3).
-- Every injected fault must have its own automatic expiry (Phase 2).
+- Only one experiment may be active at a time.
+- Every injected fault has automatic gateway-owned expiry.
 - No privileged containers and no Docker socket mounts.
-- No credentials in tracked files; copy `.env.example` to ignored `.env` and set local tokens.
+- No credentials in tracked files. `OPERATOR_TOKEN` and `GATEWAY_CONTROL_TOKEN` are separate secrets.
 
-## Decisions
+## Repository layout
 
-Beginner-friendly summary: the browser only talks to the backend. The backend is the single public door; it asks the private gateway to reach sample services. The gateway looks up a fixed name in a local config file instead of trusting a URL from a request, so a request cannot redirect faults to an external host. The two tokens are different on purpose: an API operator is not automatically allowed to control the fault engine.
+| Path | Purpose |
+| --- | --- |
+| `frontend/` | React/Vite/TypeScript/Tailwind dashboard on `127.0.0.1:3000` |
+| `backend/` | FastAPI public API on `127.0.0.1:8000` |
+| `fault-engine/` | Internal HTTPX pass-through gateway on `8080` |
+| `sample-app/` | Checkout, Payment and Inventory services |
+| `config/services.json` | Fixed service registry / allowlist |
+| `contracts/` | Public API, gateway boundary and database schema |
+| `tests/integration/` | Cross-container and host tests |
+| `docs/` | Phase plan and demo guide |
 
-API and data contracts live in [contracts/](contracts/).
+## Tests
+
+```powershell
+# Integration (inside Compose network)
+docker compose exec -T backend pytest /tests/test_phase1.py -v
+docker compose exec -T backend pytest /tests/test_phase2.py -v
+docker compose exec -T backend pytest /tests/test_phase3.py -v
+docker compose exec -T backend pytest /tests/test_phase4_gate.py -v
+
+# Host tests (from repo root)
+python -m pytest tests/integration/test_host_boundary.py -v
+python -m pytest tests/integration/test_phase2_host.py -v
+python -m pytest tests/integration/test_phase3_host.py -v
+
+# Frontend
+cd frontend
+npm test
+npm run build
+npm run test:e2e
+```
+
+## Known limits
+
+- Local synthetic sandbox only; not a production chaos platform.
+- Single active experiment; fixed allowlist targets.
+- Frontend bundle is ~636 kB minified (build warning only); acceptable for local demo.
+- npm audit reports dev/build dependency vulnerabilities; no broad automatic upgrades applied.
+- `docker compose up --build -d --wait` can occasionally report an exit code despite all containers becoming healthy; confirm with `docker compose ps`.

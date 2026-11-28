@@ -4,11 +4,11 @@ This file is for humans and coding agents working in this repository.
 
 ## Current scope
 
-Phase 2 complete (fault injection verified). Phase 3 not started: do not implement experiments, persistence, metrics or frontend without explicit approval.
+Phase 4 complete (backend integrity gate, React dashboard, Docker/Nginx same-origin integration, real browser E2E). Phase 5/further work not started without explicit approval. Keep Phase 1–4 behavior stable.
 
 ## Repository map
 
-- `frontend/` — future dashboard on port `3000`
+- `frontend/` — React/Vite/TypeScript dashboard on `127.0.0.1:3000`; Nginx serves build and proxies `/api` same-origin
 - `backend/` — FastAPI public API on `127.0.0.1:8000`
 - `fault-engine/` — internal HTTPX pass-through gateway on `8080`
 - `sample-app/` — Checkout, Payment and Inventory services

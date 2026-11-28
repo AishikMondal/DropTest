@@ -79,11 +79,13 @@ services:
     environment:
       SERVICE_REGISTRY: /config/services.json
       GATEWAY_URL: http://gateway:8080
+      DATABASE_PATH: ${DATABASE_PATH:-/data/chaospilot.db}
       OPERATOR_TOKEN: ${OPERATOR_TOKEN:?Set OPERATOR_TOKEN in .env}
       GATEWAY_CONTROL_TOKEN: ${GATEWAY_CONTROL_TOKEN:?Set GATEWAY_CONTROL_TOKEN in .env}
     volumes:
       - ./config:/config:ro
       - ./tests/integration:/tests:ro
+      - chaospilot-data:/data
     ports:
       - "127.0.0.1:8000:8000"
     expose:
@@ -104,9 +106,29 @@ services:
       - access
     restart: unless-stopped
 
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - access
+    restart: unless-stopped
+
 networks:
   internal:
     driver: bridge
     internal: true
   access:
     driver: bridge
+
+volumes:
+  chaospilot-data:

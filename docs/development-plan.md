@@ -63,22 +63,40 @@ Original Phase 0–5 roadmap is retained. Additional work is tracked as subphase
 - [x] Phase 2 integration: 10 passed (`tests/integration/test_phase2.py`)
 - [x] Phase 2 host-side: 2 passed (`tests/integration/test_phase2_host.py`) — gateway restart clears faults; expiry works while backend stopped
 
-## Phase 3 — Experiments and persistence (not started)
+## Phase 3 — Experiments and persistence (complete)
 
-- [ ] Tests for experiment lifecycle, conflict handling and one-active rule
-- [ ] Implement `experiments` and `experiment_events` tables from `contracts/database.md`
-- [ ] Enforce one active experiment at the database boundary
-- [ ] Protect experiment APIs with `X-Operator-Token`
+- [x] SQLite persistence in `backend/db.py` using stdlib `sqlite3`; three agreed tables + additive `idempotency_keys`; WAL, foreign keys, indexes, parameterized queries
+- [x] Database-level one-active-experiment enforcement via partial unique index on `status IN ('pending','running')`
+- [x] Named Docker volume `chaospilot-data` mounted at `/data`; `DATABASE_PATH=/data/chaospilot.db`
+- [x] Experiment lifecycle manager (`backend/experiment_manager.py`): STARTING→BASELINE→RUNNING→RECOVERING→COMPLETED, plus STOPPED/FAILED
+- [x] 20s baseline, requires >=15 successful checkout observations with no observed errors before fault injection
+- [x] Async collector ~1 req/sec with bounded timeout; records actual timestamps, checkout/dependency durations, HTTP status, app outcome, timeout/error, experiment ID, phase
+- [x] HTTP 200 with `transaction.status=failed` counted as application failure
+- [x] Metrics: median, p95 (nearest-rank ceil(p/100*n)), error rate, timeout count, request count, latency degradation, recovery time; null/insufficient data reported explicitly
+- [x] Recovery: 3 consecutive successful post-fault checkout probes with latency <= max(2*baseline_p95, baseline_p95+100ms); recovery-not-observed reported explicitly
+- [x] Safety: gateway-owned expiry preserved, manual stop during baseline/fault/recovery, no delayed activation after cancellation, no fault extension by retries, uncertain gateway ack resolved by inspecting authoritative gateway state, active slot not released while cleanup uncertain, backend restart marks interrupted experiments failed and reconciles gateway before accepting new experiments, gateway restart during experiment detected/handled
+- [x] Public REST APIs under `/api/v1` with `X-Operator-Token`: create/list/get/observations/stop/live metrics; idempotent creation via `Idempotency-Key`; repeated stop safe
+- [x] Verification (sequential final run): Phase 1 integration 17 passed, Phase 2 integration 10 passed, Phase 3 integration 14 passed (41 total); host boundary 5 passed; Phase 2 host 2 passed; Phase 3 host 4 passed. Total 52 passed, 0 failed.
+- [x] Persistence after backend restart verified (host test). Backend restart during active experiment marks failed and reconciles gateway (host test). Gateway restart during experiment handled (host test). Insufficient/unhealthy baseline fails experiment (host test).
+- [x] Localhost backend access, 5 containers healthy, internal network `internal:true`, no active fault confirmed.
 
-## Phase 4 — Metrics collection (not started)
+## Phase 4 — Integrity gate, dashboard and Docker integration (complete)
 
-- [ ] Tests for before/during/after observations
-- [ ] Implement custom Python metrics collector
-- [ ] Store and expose `observations`
+- [x] Gate: replaced defective `idx_experiments_one_active ON experiments(status) WHERE status IN ('pending','running')` with `ON experiments((1)) WHERE status IN ('pending','running')`; migration drops old index, retains newest active row, marks older duplicates `failed` with an event, never deletes history
+- [x] Gate: `idempotency_keys.request_hash` added (ALTER TABLE for existing DBs); same key + different config returns 409, same config replays original experiment
+- [x] Gate: active experiment detail exposes `duration_seconds`; stop-during-activation race covered by real test
+- [x] Gate tests: `tests/integration/test_phase4_gate.py` — 5 passed (legacy defect/migration, new DB enforcement, history survives migration, idempotency mismatch, stop-during-in-flight-activation leaves no fault)
+- [x] Frontend: React 18/Vite 6/TypeScript 5/Tailwind 3/Recharts 2/Lucide, pinned deps + `package-lock.json`; structure includes `src/pages`, `src/components`, `src/api`, `src/hooks`, tests, Dockerfile, nginx.conf
+- [x] UI: dark theme, Local Sandbox label, Overview/Create/Live/History views, topology, charts, countdown from authoritative `fault_activated`, polling, refresh recovery (token memory-only), report comparison, honest insufficient-data/null handling, error-rate fraction converted once to percent
+- [x] Frontend tests: 17 passed (`vitest`); TypeScript + Vite production build passed
+- [x] Docker: frontend on `127.0.0.1:3000:80`, Nginx serves build and reverse-proxies `/api` + `/health` same-origin; frontend on `access` only; gateway/sample internal only; SQLite volume preserved; 6 containers healthy
+- [x] Real browser E2E (Playwright Core + installed Chrome, no browser download): token entry, create real experiment, live charts/countdown, stop, refresh recovery, history/report readable, screenshots captured; token not in localStorage/sessionStorage/DOM, gateway control token never in browser
+- [x] Backend regression (sequential): Phase 1 17 passed, Phase 2 10 passed, Phase 3 15 passed, Phase 4 gate 5 passed
+- [x] Verification: 6 healthy containers, no active fault, localhost backend/dashboard access, frontend network `chaospilot_access` only, gateway `chaospilot_internal` only, backend both
 
-## Phase 5 — Frontend and final verification (not started)
+## Notes / residual risk
 
-- [ ] Tests for dashboard rendering and experiment controls
-- [ ] React/Vite/Tailwind dashboard on port `3000` with Recharts
-- [ ] Poll `/api/v1` only; never call the gateway directly
-- [ ] Final integration verification and documented known limits before any commit
+- Phase 3 idempotency test updated to use a fixed name so it exercises same-config replay under the stricter Phase 4 idempotency contract (same key + different config now correctly 409).
+- Probe cadence fixed to 1s from probe start, preventing cold-start latency from consuming the 20s baseline sample budget.
+- Frontend bundle is a single 636 kB minified chunk (build warning only); acceptable for local sandbox, could be code-split later.
+- `docker compose up --build -d --wait` can emit an intermittent compose exit-code-1 despite all containers healthy; verified with `docker compose ps` and a follow-up wait.

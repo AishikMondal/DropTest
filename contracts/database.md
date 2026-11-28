@@ -1,6 +1,6 @@
-# SQLite schema (planned)
+# SQLite schema (implemented Phase 3)
 
-Owner: `backend/`. Implementation is **planned for Phase 3/4; no database code exists in Phase 1**. File location will come from `DATABASE_PATH` in `.env`. Timestamps are UTC ISO-8601 strings. The three agreed tables are unchanged.
+Owner: `backend/`. Implemented in Phase 3 using Python `sqlite3`. File location comes from `DATABASE_PATH` (default `/data/chaospilot.db`), stored on Docker volume `chaospilot-data`. Timestamps are UTC ISO-8601 strings. The three agreed tables are implemented; `idempotency_keys` is an additive table for idempotent experiment creation.
 
 ## `experiments`
 
@@ -44,3 +44,11 @@ Indexed by `(experiment_id, phase, recorded_at)` for fast chart queries.
 | `occurred_at` | TEXT NOT NULL | UTC ISO-8601 timestamp |
 
 Indexed by `(experiment_id, occurred_at)` to show a timeline.
+
+## `idempotency_keys` (additive)
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `key` | TEXT PRIMARY KEY | `Idempotency-Key` header value |
+| `experiment_id` | TEXT NOT NULL | Created experiment id |
+| `created_at` | TEXT NOT NULL | UTC ISO-8601 timestamp |

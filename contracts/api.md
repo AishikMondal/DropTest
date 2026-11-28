@@ -60,17 +60,18 @@ Response `200`:
 
 Internal URLs are never returned to the browser.
 
-## Planned (Phase 3+)
+## Implemented (Phase 3)
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/experiments` | `X-Operator-Token` | Start one experiment |
-| `GET` | `/api/v1/experiments` | `X-Operator-Token` | List experiments, newest first |
-| `GET` | `/api/v1/experiments/{id}` | `X-Operator-Token` | Detail, events and fault state |
-| `GET` | `/api/v1/experiments/{id}/observations` | `X-Operator-Token` | Before/during/after observations |
-| `POST` | `/api/v1/experiments/{id}/stop` | `X-Operator-Token` | Stop an active experiment early |
+| `POST` | `/api/v1/experiments` | `X-Operator-Token` | Start one experiment (supports `Idempotency-Key`) |
+| `GET` | `/api/v1/experiments` | `X-Operator-Token` | List experiments, newest first (`limit`, `offset`) |
+| `GET` | `/api/v1/experiments/{id}` | `X-Operator-Token` | Detail, events, report |
+| `GET` | `/api/v1/experiments/{id}/observations` | `X-Operator-Token` | Observations (`phase` filter optional) |
+| `POST` | `/api/v1/experiments/{id}/stop` | `X-Operator-Token` | Stop experiment early (idempotent) |
+| `GET` | `/api/v1/metrics/live` | `X-Operator-Token` | Recent live metrics for active experiment |
 
-Experiment request:
+Create request:
 
 ```json
 {
@@ -82,13 +83,103 @@ Experiment request:
 }
 ```
 
+Create response (`201`):
+
+```json
+{
+  "id": "exp_...",
+  "name": "payment-latency-check",
+  "target_service": "payment",
+  "fault_type": "LATENCY",
+  "fault_params": { "latency_ms": 500 },
+  "status": "pending",
+  "created_at": "2026-...",
+  "started_at": null,
+  "ended_at": null,
+  "gateway_fault_id": null,
+  "events": [{"event_type": "created", "message": "experiment reserved", "occurred_at": "..."}],
+  "report": null
+}
+```
+
+List response (`GET /api/v1/experiments?limit=20&offset=0`):
+
+```json
+{
+  "experiments": [
+    {
+      "id": "exp_abc123",
+      "name": "payment-latency-check",
+      "target_service": "payment",
+      "fault_type": "LATENCY",
+      "fault_params": {"latency_ms": 500},
+      "status": "completed",
+      "created_at": "2026-11-28T06:00:00Z",
+      "started_at": "2026-11-28T06:00:00Z",
+      "ended_at": "2026-11-28T06:00:55Z",
+      "gateway_fault_id": "exp_abc123"
+    }
+  ],
+  "limit": 20,
+  "offset": 0,
+  "count": 1
+}
+```
+
+Get detail response (`GET /api/v1/experiments/{id}`):
+
+```json
+{
+  "id": "exp_abc123",
+  "status": "completed",
+  "phase": "RECOVERING",
+  "events": [{"id": 1, "event_type": "created", "message": "experiment reserved", "occurred_at": "..."}],
+  "report": {
+    "before": {"request_count": 19, "median_latency_ms": 45.6, "p95_latency_ms": 75.78, "error_rate": 0.0, "timeout_count": 0, "insufficient_data": false},
+    "during": {"request_count": 7, "median_latency_ms": 549.16, "p95_latency_ms": 612.31, "error_rate": 0.0, "timeout_count": 0, "insufficient_data": false},
+    "after": {"request_count": 3, "median_latency_ms": 83.37, "p95_latency_ms": 120.01, "error_rate": 0.0, "timeout_count": 0, "insufficient_data": true},
+    "latency_degradation_ms": 503.56,
+    "recovery_time_seconds": 2.25,
+    "recovery_observed": true,
+    "recovery_threshold_ms": 175.78
+  }
+}
+```
+
+Stop response (`POST /api/v1/experiments/{id}/stop`): returns the same experiment shape; repeated stop is safe and returns current state.
+
+Observations response:
+
+```json
+{
+  "experiment_id": "exp_...",
+  "phase": null,
+  "observations": [
+    {"id": 1, "experiment_id": "exp_...", "phase": "before", "service": "checkout", "metric_name": "checkout_latency_ms", "value": 42.1, "recorded_at": "..."}
+  ],
+  "count": 1
+}
+```
+
+Live metrics response (`GET /api/v1/metrics/live`):
+
+```json
+{
+  "active_experiment_id": "exp_abc123",
+  "phase": "RUNNING",
+  "recent": [
+    {"phase": "during", "service": "checkout", "metric_name": "checkout_latency_ms", "value": 540.2, "recorded_at": "..."}
+  ]
+}
+```
+
 V1 `fault_type` values are exactly `LATENCY`, `TIMEOUT` and `UNAVAILABLE`:
 
-- `LATENCY` — `params.latency_ms` (positive integer) adds delay.
-- `TIMEOUT` — `params.timeout_ms` (positive integer) stalls longer than the client timeout.
+- `LATENCY` — `params.latency_ms` 100–3000.
+- `TIMEOUT` — `params.timeout_ms` 5000–8000.
 - `UNAVAILABLE` — no params; gateway returns HTTP `503`.
 
-`duration_seconds` must be a positive integer ≤ `MAX_FAULT_DURATION_SECONDS` (`120`). `target_service` must be an allowlisted name; a URL or unknown name is rejected with `400`.
+`duration_seconds` must be 10–120. `target_service` must be `payment` or `inventory`. Unknown/invalid config returns `400`.
 
 ## Errors
 

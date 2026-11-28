@@ -1,0 +1,25 @@
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { OperatorTokenProvider } from "./hooks/useOperatorToken";
+import { CreateExperiment } from "./pages/CreateExperiment";
+import { History } from "./pages/History";
+import { LiveExperiment } from "./pages/LiveExperiment";
+import { Overview } from "./pages/Overview";
+
+export default function App() {
+  return (
+    <OperatorTokenProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/" element={<Overview />} />
+            <Route path="/create" element={<CreateExperiment />} />
+            <Route path="/experiments/:id" element={<LiveExperiment />} />
+            <Route path="/history" element={<History />} />
+            <Route path="*" element={<Overview />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </OperatorTokenProvider>
+  );
+}

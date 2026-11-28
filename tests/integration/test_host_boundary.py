@@ -1,4 +1,4 @@
-"""Host-side checks: only the backend should be reachable from the host."""
+"""Host-side checks: only backend and frontend should be reachable from the host."""
 
 import json
 import socket
@@ -39,6 +39,21 @@ class HostBoundaryTest(unittest.TestCase):
         )
         self.assertIn("127.0.0.1:8000", rows.get("backend", ""))
 
+    def test_frontend_is_published_on_loopback(self):
+        self.assertTrue(port_open(3000), "frontend port 3000 should be reachable")
+        result = subprocess.run(
+            ["docker", "compose", "ps", "--format", "{{.Service}}|{{.Ports}}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        rows = dict(
+            line.split("|", 1)
+            for line in result.stdout.splitlines()
+            if "|" in line
+        )
+        self.assertIn("127.0.0.1:3000", rows.get("frontend", ""))
+
     def test_internal_ports_are_not_reachable_from_host(self):
         self.assertFalse(port_open(8080), "gateway port must not be published")
         result = subprocess.run(
@@ -65,7 +80,7 @@ class HostBoundaryTest(unittest.TestCase):
         self.assertNotIn("/var/run/docker.sock", text)
         self.assertNotIn("network_mode: host", text)
 
-    def test_compose_declares_five_application_services(self):
+    def test_compose_declares_six_application_services(self):
         text = Path("docker-compose.yml").read_text(encoding="utf-8")
         config = json.loads(subprocess.run(
             ["docker", "compose", "config", "--format", "json"],
@@ -73,7 +88,7 @@ class HostBoundaryTest(unittest.TestCase):
             text=True,
             check=True,
         ).stdout)
-        expected = {"backend", "gateway", "checkout", "payment", "inventory"}
+        expected = {"backend", "frontend", "gateway", "checkout", "payment", "inventory"}
         self.assertEqual(set(config["services"]), expected)
         self.assertIn("services", text)
 

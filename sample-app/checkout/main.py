@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import time
 
 import httpx
 from fastapi import FastAPI
@@ -23,6 +24,7 @@ def health():
 
 
 async def call_dependency(client, service, payload):
+    start = time.perf_counter()
     try:
         response = await client.post(
             f"{GATEWAY_URL}/proxy/{service}/api/v1/transactions", json=payload
@@ -34,6 +36,7 @@ async def call_dependency(client, service, payload):
             "via_gateway": True,
             "gateway_header": None,
             "gateway_request_id": None,
+            "duration_ms": round((time.perf_counter() - start) * 1000, 2),
             "error": "dependency timed out",
         }
     except httpx.RequestError:
@@ -43,8 +46,10 @@ async def call_dependency(client, service, payload):
             "via_gateway": True,
             "gateway_header": None,
             "gateway_request_id": None,
+            "duration_ms": round((time.perf_counter() - start) * 1000, 2),
             "error": "dependency unavailable",
         }
+    duration_ms = round((time.perf_counter() - start) * 1000, 2)
     try:
         body = response.json()
     except ValueError:
@@ -55,6 +60,7 @@ async def call_dependency(client, service, payload):
         "via_gateway": True,
         "gateway_header": response.headers.get("X-ChaosPilot-Gateway"),
         "gateway_request_id": response.headers.get("X-ChaosPilot-Request-Id"),
+        "duration_ms": duration_ms,
     }
 
 
