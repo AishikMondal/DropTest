@@ -68,3 +68,17 @@ Rules:
 - Only the backend is published to the host, on `127.0.0.1:8000`.
 - `X-Gateway-Control-Token` is distinct from the public API's `X-Operator-Token`; possession of one does not grant the other.
 - Only one experiment (and therefore one fault set) is active at a time; backend enforces this and SQLite enforces it again in Phase 3.
+
+## Runner boundary (V2)
+
+The `runner` container runs one imported app at a time, shared by all users. It is on the `sandbox` network only, which holds just the gateway and the backend, so it cannot reach the sample services directly. It is runs as a non-root user with a read-only root filesystem, no capabilities and CPU, memory and process limits, and mounts `/imports` read-only. It never receives GitHub tokens, the operator token or the gateway control token.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/internal/health` | public | Runner liveness |
+| `POST` | `/internal/apps` | `X-Runner-Control-Token` | Body `{ "import_id" }`. Stops any running app, starts this import on port `8100`, waits up to 20 s for `GET /health`. `200 { "status": "running" }` or `422 { "detail": reason, "log": last output }` |
+| `GET` | `/internal/apps` | `X-Runner-Control-Token` | `{ "status": "idle" \| "running" \| "exited", "import_id", "log" }` |
+| `DELETE` | `/internal/apps` | `X-Runner-Control-Token` | Stops the app. Idempotent |
+
+The app gets only `PATH`, `HOME=/tmp`, `PAYMENT_URL=http://gateway:8080/proxy/payment` and `INVENTORY_URL=http://gateway:8080/proxy/inventory`. It is stopped when its experiment ends and after 30 minutes at most, and `/tmp` is wiped after every app. On a public server, run it under gVisor by setting `RUNNER_RUNTIME=runsc` (gVisor must be installed on the host); the default `runc` shares the host kernel.
+

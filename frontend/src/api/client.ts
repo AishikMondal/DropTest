@@ -1,20 +1,26 @@
 import type {
+  AuthMe,
   CreateExperimentPayload,
   Experiment,
   ExperimentList,
+  GithubImport,
+  GithubRepository,
   LiveMetrics,
   ObservationList,
+  ResolvedCommit,
   Service,
   ServiceHealth,
 } from "./types";
 
 export class ApiError extends Error {
   status: number;
+  code: string | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -29,13 +35,18 @@ async function request<T>(path: string, token: string | null, init: RequestInit 
   const response = await fetch(path, { ...init, headers });
   if (!response.ok) {
     let detail = response.statusText;
+    let code: string | null = null;
     try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) detail = body.detail;
+      const body = (await response.json()) as { detail?: string | { code?: string; message?: string } };
+      if (typeof body.detail === "string") detail = body.detail;
+      else if (body.detail && typeof body.detail === "object") {
+        detail = body.detail.message ?? detail;
+        code = body.detail.code ?? null;
+      }
     } catch {
       // keep status text
     }
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, detail, code);
   }
   return (await response.json()) as T;
 }
@@ -46,24 +57,54 @@ export const api = {
     request<ServiceHealth>(`/api/v1/services/${encodeURIComponent(name)}/health`, null),
   operatorStatus: (token: string) =>
     request<{ authorized: boolean; role: string }>("/api/v1/operator/status", token),
-  createExperiment: (token: string, payload: CreateExperimentPayload, idempotencyKey: string) =>
+  createExperiment: (token: string | null, payload: CreateExperimentPayload, idempotencyKey: string) =>
     request<Experiment>("/api/v1/experiments", token, {
       method: "POST",
       body: JSON.stringify(payload),
       headers: { "Idempotency-Key": idempotencyKey },
     }),
-  listExperiments: (token: string, limit: number, offset: number) =>
+  listExperiments: (token: string | null, limit: number, offset: number) =>
     request<ExperimentList>(`/api/v1/experiments?limit=${limit}&offset=${offset}`, token),
-  getExperiment: (token: string, id: string) =>
+  getExperiment: (token: string | null, id: string) =>
     request<Experiment>(`/api/v1/experiments/${encodeURIComponent(id)}`, token),
-  observations: (token: string, id: string, phase?: string) =>
+  observations: (token: string | null, id: string, phase?: string) =>
     request<ObservationList>(
       `/api/v1/experiments/${encodeURIComponent(id)}/observations${phase ? `?phase=${phase}` : ""}`,
       token,
     ),
-  stopExperiment: (token: string, id: string) =>
+  stopExperiment: (token: string | null, id: string) =>
     request<Experiment>(`/api/v1/experiments/${encodeURIComponent(id)}/stop`, token, {
       method: "POST",
     }),
   liveMetrics: (token: string) => request<LiveMetrics>("/api/v1/metrics/live", token),
+
+  // V2: GitHub sign-in. The session is an HttpOnly cookie sent automatically on same-origin requests.
+  authMe: () => request<AuthMe>("/api/v1/auth/me", null),
+  logout: async () => {
+    const response = await fetch("/api/v1/auth/logout", { method: "POST" });
+    if (!response.ok && response.status !== 204) throw new ApiError(response.status, response.statusText);
+  },
+  repositories: (query: string) =>
+    request<{ repositories: GithubRepository[]; count: number }>(
+      `/api/v1/github/repositories${query ? `?q=${encodeURIComponent(query)}` : ""}`,
+      null,
+    ),
+  branches: (owner: string, repo: string) =>
+    request<{ owner: string; repo: string; branches: string[] }>(
+      `/api/v1/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`,
+      null,
+    ),
+  createImport: (owner: string, repo: string, sha: string, consent: boolean) =>
+    request<GithubImport>("/api/v1/imports", null, {
+      method: "POST",
+      body: JSON.stringify({ owner, repo, sha, consent }),
+    }),
+  commit: (owner: string, repo: string, branch: string) =>
+    request<ResolvedCommit>(
+      `/api/v1/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${branch
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/")}`,
+      null,
+    ),
 };

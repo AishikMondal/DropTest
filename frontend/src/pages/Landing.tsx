@@ -1,7 +1,8 @@
 import { ArrowRight, Github, Square } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import type { AuthMe } from "../api/types";
 import { GithubNotice } from "../components/GithubNotice";
 import { usePolling } from "../hooks/usePolling";
 import "./landing.css";
@@ -196,27 +197,81 @@ const HERO_SHOTS = [
   { src: "/shots/stopped.png", alt: "ChaosPilot stopped experiment with its event timeline" },
 ];
 
+const LOGIN_URL = "/api/v1/auth/github/login";
+
+/** Whether GitHub sign-in works on this server, and whether the visitor is already signed in. */
+function useAuth(): AuthMe | null {
+  const [me, setMe] = useState<AuthMe | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .authMe()
+      .then((result) => {
+        if (!cancelled && result && typeof result.configured === "boolean") setMe(result);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return me;
+}
+
+/** The hero's primary action: real sign-in when configured, the honest notice when not. */
+function SignInAction({ me, onUnavailable }: { me: AuthMe | null; onUnavailable: () => void }) {
+  if (me?.authenticated) {
+    return (
+      <Link to="/workspace" className="lp-button lp-button-large">
+        <Github size={20} aria-hidden="true" />
+        Open your workspace
+      </Link>
+    );
+  }
+  if (me?.configured) {
+    return (
+      <a href={LOGIN_URL} className="lp-button lp-button-large">
+        <Github size={20} aria-hidden="true" />
+        Sign in with GitHub
+      </a>
+    );
+  }
+  return (
+    <button className="lp-button lp-button-large" onClick={onUnavailable}>
+      <Github size={20} aria-hidden="true" />
+      Sign in with GitHub
+    </button>
+  );
+}
+
 export function Landing() {
+  const me = useAuth();
+  const navigate = useNavigate();
   const [notice, setNotice] = useState<{ open: boolean; repo?: string }>({ open: false });
   const openNotice = (repo?: string) => setNotice({ open: true, repo });
   const closeNotice = useCallback(() => setNotice({ open: false }), []);
 
+  const continueWithGithub = (repo: string) => {
+    if (me?.authenticated) navigate("/workspace");
+    else if (me?.configured) window.location.assign(LOGIN_URL);
+    else openNotice(repo);
+  };
+
   return (
     <div className="lp">
-      <Hero onSignIn={() => openNotice()} />
+      <Hero action={<SignInAction me={me} onUnavailable={() => openNotice()} />} />
       <Proof />
       <FaultPicker />
       <Phases />
       <Safety />
       <Questions />
-      <Closing onContinue={(repo) => openNotice(repo)} />
+      <Closing onContinue={continueWithGithub} />
       <Footer />
       <GithubNotice open={notice.open} repository={notice.repo} onClose={closeNotice} />
     </div>
   );
 }
 
-function Hero({ onSignIn }: { onSignIn: () => void }) {
+function Hero({ action }: { action: ReactNode }) {
   const status = useSandboxStatus();
   const [shot, setShot] = useState(0);
 
@@ -251,10 +306,7 @@ function Hero({ onSignIn }: { onSignIn: () => void }) {
             really does.
           </p>
           <div className="lp-hero-actions">
-            <button className="lp-button lp-button-large" onClick={onSignIn}>
-              <Github size={20} aria-hidden="true" />
-              Sign in with GitHub
-            </button>
+            {action}
             <Link to="/sandbox" className="lp-button lp-button-quiet lp-button-large">
               Open the local sandbox
               <ArrowRight size={18} aria-hidden="true" />
@@ -558,7 +610,7 @@ const QUESTIONS = [
   {
     tab: "Sign-in",
     q: "Does GitHub sign-in work today?",
-    a: "Not yet. The button is in place, but the backend has no GitHub App or sign-in flow. That is the first V2 module. The local sandbox works now without it.",
+    a: "Yes, once a GitHub App is configured on the server. You can sign in, search the repositories you shared with the app and pin a branch to an exact commit. Running experiments on that commit comes next.",
   },
   {
     tab: "Scope",
@@ -582,8 +634,8 @@ const QUESTIONS = [
   },
   {
     tab: "Next",
-    q: "What will GitHub add?",
-    a: "Import a repository you are allowed to test at a pinned commit, approve a plan, run it in an isolated runner, then rerun the same plan on your fix and compare.",
+    q: "What comes after sign-in?",
+    a: "Importing the pinned commit, approving a test plan and running it in an isolated runner. Then you rerun the same plan on your fix commit and compare the two.",
   },
 ];
 
@@ -647,8 +699,8 @@ function Closing({ onContinue }: { onContinue: (repo: string) => void }) {
           here first
         </h2>
         <p className="lp-closing-text" data-reveal style={d(1)}>
-          Sign in with GitHub to pick a repository and a commit. Until that ships, the local sandbox runs the same
-          experiments on three sample services.
+          Sign in with GitHub to pick a repository and pin a commit. The local sandbox runs the same experiments on
+          three sample services today.
         </p>
       </div>
 

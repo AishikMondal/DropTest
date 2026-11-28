@@ -14,7 +14,11 @@ import httpx
 
 import db
 import gateway_client
+import imports
+import runner_client
 from metrics import compute_report
+
+CHECKOUT_PROBE_URL = "http://checkout:8000/api/v1/transactions"
 
 FAULT_TYPES = {"LATENCY", "TIMEOUT", "UNAVAILABLE"}
 TARGETS = {"payment", "inventory"}
@@ -32,6 +36,7 @@ class ActiveRun:
     phase: str = "STARTING"
     gateway_lost: bool = False
     duration_seconds: int = 0
+    probe_url: str = CHECKOUT_PROBE_URL
 
 
 class ExperimentManager:
@@ -66,6 +71,10 @@ class ExperimentManager:
                     "UPDATE experiments SET status='failed', ended_at=? WHERE id=?",
                     (utc_now(), exp["id"]),
                 )
+        try:
+            await runner_client.stop()
+        except httpx.HTTPError:
+            pass
         # Reconcile gateway: clear any active fault before accepting new experiments
         for _ in range(3):
             try:
@@ -106,10 +115,23 @@ class ExperimentManager:
             params = {"timeout_ms": ms}
         else:
             params = {}
-        return {
+        clean = {
             "name": name, "target_service": target, "fault_type": fault_type,
             "fault_params": params, "duration_seconds": duration,
         }
+        import_id = payload.get("import_id")
+        if import_id is not None:
+            found = imports.get_import(str(import_id))
+            if not found:
+                raise ValueError("unknown import_id")
+            if found["status"] != "ready":
+                raise ValueError(f"import is not runnable: {found['reason']}")
+            # Only these keys are added, so V1 idempotency hashes are unchanged.
+            clean.update({
+                "import_id": found["id"], "project": found["project"], "commit_sha": found["sha"],
+                "github_login": str(payload.get("github_login") or ""),
+            })
+        return clean
 
     async def create_experiment(self, payload: dict, idempotency_key: str | None = None) -> dict:
         clean = self._validate(payload)
@@ -136,10 +158,13 @@ class ExperimentManager:
                 with db.transaction() as conn:
                     conn.execute(
                         """INSERT INTO experiments
-                           (id,name,target_service,fault_type,fault_params,status,created_at,started_at,ended_at,gateway_fault_id)
-                           VALUES (?,?,?,?,?,?,?,NULL,NULL,NULL)""",
+                           (id,name,target_service,fault_type,fault_params,status,created_at,started_at,ended_at,
+                            gateway_fault_id,import_id,project,commit_sha,github_login)
+                           VALUES (?,?,?,?,?,?,?,NULL,NULL,NULL,?,?,?,?)""",
                         (exp_id, clean["name"], clean["target_service"], clean["fault_type"],
-                         json.dumps(clean["fault_params"]), "pending", now),
+                         json.dumps(clean["fault_params"]), "pending", now,
+                         clean.get("import_id"), clean.get("project"), clean.get("commit_sha"),
+                         clean.get("github_login")),
                     )
                     db.insert_event(conn, exp_id, "created", "experiment reserved")
                     if idempotency_key:
@@ -212,8 +237,8 @@ class ExperimentManager:
         except Exception:
             return None
 
-    def list_experiments(self, limit: int = 50, offset: int = 0) -> list[dict]:
-        return db.list_experiments(limit=limit, offset=offset)
+    def list_experiments(self, limit: int = 50, offset: int = 0, github_login: str | None = None) -> list[dict]:
+        return db.list_experiments(limit=limit, offset=offset, github_login=github_login)
 
     def get_observations(self, experiment_id: str, phase: str | None = None) -> list[dict]:
         return db.get_observations(experiment_id, phase=phase)
@@ -238,6 +263,11 @@ class ExperimentManager:
             cleanup_ok = await self._cleanup_gateway(experiment_id)
             await self._finalize(experiment_id, "failed", f"internal error: {type(e).__name__}", cleanup_ok=cleanup_ok)
         finally:
+            if clean.get("import_id"):
+                try:
+                    await runner_client.stop()
+                except httpx.HTTPError:
+                    pass
             if cleanup_ok:
                 async with self._lock:
                     if self._active and self._active.experiment_id == experiment_id:
@@ -248,6 +278,25 @@ class ExperimentManager:
                     run.phase = "CLEANUP_PENDING"
 
     async def _run_experiment_inner(self, experiment_id: str, clean: dict, run: ActiveRun) -> bool:
+        # IMPORTED APP (V2): boot the pinned commit in the runner and probe it instead of the sample checkout.
+        if clean.get("import_id"):
+            self._event(experiment_id, "app_starting", f"starting {clean['project']} @ {clean['commit_sha'][:7]} in the runner")
+            try:
+                started = await runner_client.start(clean["import_id"])
+            except httpx.HTTPError:
+                await self._finalize(experiment_id, "failed", "runner is unreachable", cleanup_ok=True)
+                return True
+            if started.status_code != 200:
+                detail = started.json().get("detail") if started.headers.get("content-type", "").startswith("application/json") else None
+                reason = detail.get("reason") if isinstance(detail, dict) else detail
+                await self._finalize(experiment_id, "failed", f"imported app did not start: {reason or started.status_code}", cleanup_ok=True)
+                return True
+            self._event(experiment_id, "app_started", "imported app answered GET /health")
+            run.probe_url = f"{runner_client.APP_URL}/api/v1/transactions"
+            if run.stop_requested:
+                await self._finalize(experiment_id, "stopped", "stopped while starting the app", cleanup_ok=True)
+                return True
+
         # BASELINE
         run.phase = "BASELINE"
         self._set_status(experiment_id, "running", started=True)
@@ -358,7 +407,7 @@ class ExperimentManager:
         inventory_ms = None
         try:
             resp = await client.post(
-                "http://checkout:8000/api/v1/transactions",
+                self._active.probe_url if self._active else CHECKOUT_PROBE_URL,
                 json={"transaction_id": txn_id},
                 timeout=10.0,
             )

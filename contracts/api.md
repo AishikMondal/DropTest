@@ -181,6 +181,65 @@ V1 `fault_type` values are exactly `LATENCY`, `TIMEOUT` and `UNAVAILABLE`:
 
 `duration_seconds` must be 10–120. `target_service` must be `payment` or `inventory`. Unknown/invalid config returns `400`.
 
+## V2 slice 1: GitHub sign-in and repository selection
+
+GitHub App user authorization. The browser holds only an opaque session cookie; GitHub tokens stay in the backend and are never returned, logged or sent to another container. If `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` or `PUBLIC_BASE_URL` is unset, GitHub is reported as not configured and V1 is unaffected.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/auth/github/login` | public | `302` to GitHub authorize with a one-time `state`; sets `cp_oauth_state` cookie. `503` if not configured |
+| `GET` | `/api/v1/auth/github/callback?code&state` | `cp_oauth_state` cookie | Validates `state` (cookie and stored, unused, unexpired), exchanges the code, creates a session, sets `cp_session`, `302` to `/workspace`. On failure `302` to `/workspace?auth_error=<reason>` |
+| `GET` | `/api/v1/auth/me` | optional session | `{ "configured": bool, "authenticated": bool, "install_url": str\|null, "user": {"login","name","avatar_url"}\|null }` |
+| `POST` | `/api/v1/auth/logout` | session | Deletes the session and clears the cookie. `204` |
+| `GET` | `/api/v1/github/repositories?q=` | session | Repositories the user can reach through the app installation (user and installation intersection), filtered by case-insensitive `q` on `full_name`. At most 100 results |
+| `GET` | `/api/v1/github/repositories/{owner}/{repo}/branches` | session | Branch names, at most 100 |
+| `GET` | `/api/v1/github/repositories/{owner}/{repo}/commits/{branch}` | session | Resolves a branch to `{ "owner","repo","branch","sha","message","committed_at" }` |
+
+Cookies: `cp_session` and `cp_oauth_state` are `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when `COOKIE_SECURE=true`. The session lasts at most 8 hours, matching GitHub App user-token expiry; there is no refresh, so the user signs in again.
+
+Every repository request is made with the user's token, so GitHub enforces the user and installation intersection on each call; a repository the user can no longer reach returns `404`. `owner`, `repo` and `branch` are validated against GitHub name rules before any outgoing call. Outgoing GitHub calls use a 10 second timeout.
+
+Errors: `401` no or expired session, `404` repository or branch not reachable, `422` invalid name, `502` GitHub error or unreachable, `503` GitHub not configured.
+
+## V2 slice 2: import a pinned commit and run an experiment on it
+
+There is no manual repository list. To import, the signed-in user must have push or admin access to the repository (GitHub confirms it on every import with the user's token) and must consent once per repository to ChaosPilot running its code. Consent is stored per GitHub user and repository, so it is asked only once.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/imports` | session | Body `{ "owner", "repo", "sha", "consent": bool }`, `sha` is 40 lowercase hex. Requires push or admin access. Without stored consent and `consent: false`, returns `428 { "detail": { "code": "consent_required", "message" } }`. Downloads that commit's tarball with the user's token, checks it and stores it. `201` with the import. Re-importing the same `owner/repo@sha` returns the existing import with `200` |
+| `GET` | `/api/v1/imports/{import_id}` | session | The import |
+| `POST` | `/api/v1/experiments` | `X-Operator-Token`, or session when `import_id` is set | Without `import_id`: V1 sample-checkout experiment, operator token required. With `import_id`: GitHub session required (the operator token alone is refused), the user must have consented to that repository; the experiment boots the import in the runner and probes it. The run records `github_login` |
+| `GET` | `/api/v1/experiments`, `/api/v1/experiments/{id}`, `/{id}/observations`, `POST /{id}/stop` | `X-Operator-Token` or session | The operator sees and stops every experiment. A signed-in user sees and stops only experiments they started; anyone else's returns `404` |
+
+Import:
+
+```json
+{
+  "id": "imp_3f9c2a71d0b8",
+  "project": "Soumyabrataop/chaospilot-fixture",
+  "owner": "Soumyabrataop",
+  "repo": "chaospilot-fixture",
+  "sha": "3f9c2a71d0b84e6a9c15f2d7e8a4b0c6d1e2f3a4",
+  "status": "ready",
+  "reason": null,
+  "file_count": 3,
+  "size_bytes": 2817,
+  "created_at": "2026-11-28T15:02:11Z"
+}
+```
+
+`status` is `ready` or `unsupported`; `reason` explains `unsupported` in plain words. Experiments created with an import also return `import_id`, `project` and `commit_sha`.
+
+Supported project (runner contract):
+
+- A FastAPI app at `main.py` exposing `app`, with `GET /health` and `POST /api/v1/transactions` taking `{ "transaction_id" }` and answering `{ "status": "completed" | "failed", ... }`, the same contract as the sample checkout.
+- Dependencies are read from `PAYMENT_URL` and `INVENTORY_URL`; the app calls `{URL}/api/v1/transactions`. Both point at the gateway, so V1 faults apply.
+- `requirements.txt`, if present, may only name packages the runner already has: `fastapi`, `httpx`, `uvicorn`, `pydantic`, `starlette`, `anyio`. Nothing is installed at run time.
+- Archive limits: at most 5 MB compressed, 5 MB extracted, 500 files, 1 MB per file. Only regular files and directories; no links, absolute paths or `..`.
+
+Errors: `401` no session, `403` no push access or no consent, `404` commit not reachable, unknown import or someone else's experiment, `409` an experiment is already active (one at a time across all users), `413` archive too large, `422` invalid body or unsafe archive, `428` consent required, `502` GitHub or runner error.
+
 ## Errors
 
 | Status | Meaning |

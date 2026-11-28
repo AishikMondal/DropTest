@@ -74,11 +74,61 @@ def init_db() -> None:
                 experiment_id TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            -- V2: GitHub sign-in. Only hashes of the state and session values are stored.
+            CREATE TABLE IF NOT EXISTS oauth_states (
+                state_hash TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS user_sessions (
+                session_hash TEXT PRIMARY KEY,
+                github_user_id INTEGER NOT NULL,
+                github_login TEXT NOT NULL,
+                github_name TEXT,
+                avatar_url TEXT,
+                access_token TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_sessions_expires
+                ON user_sessions(expires_at);
+
+            -- V2: imported commits. Source lives in the imports volume, not here.
+            CREATE TABLE IF NOT EXISTS imports (
+                id TEXT PRIMARY KEY,
+                project TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                repo TEXT NOT NULL,
+                sha TEXT NOT NULL,
+                status TEXT NOT NULL,
+                reason TEXT,
+                file_count INTEGER NOT NULL DEFAULT 0,
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                github_login TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_imports_commit
+                ON imports(lower(owner), lower(repo), sha);
+
+            -- V2: a user's one-time consent to run a repository they can push to. Lowercase owner/repo.
+            CREATE TABLE IF NOT EXISTS repo_consents (
+                github_user_id INTEGER NOT NULL,
+                owner TEXT NOT NULL,
+                repo TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (github_user_id, owner, repo)
+            );
             """
         )
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(idempotency_keys)")}
         if "request_hash" not in columns:
             conn.execute("ALTER TABLE idempotency_keys ADD COLUMN request_hash TEXT")
+        experiment_columns = {row["name"] for row in conn.execute("PRAGMA table_info(experiments)")}
+        for column in ("import_id", "project", "commit_sha", "github_login"):
+            if column not in experiment_columns:
+                conn.execute(f"ALTER TABLE experiments ADD COLUMN {column} TEXT")
         ensure_single_active_index(conn)
 
 
@@ -151,12 +201,18 @@ def get_experiment(experiment_id: str) -> dict | None:
         return row_to_dict(row)
 
 
-def list_experiments(limit: int = 50, offset: int = 0) -> list[dict]:
+def list_experiments(limit: int = 50, offset: int = 0, github_login: str | None = None) -> list[dict]:
     with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM experiments ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
-            (limit, offset),
-        ).fetchall()
+        if github_login is None:
+            rows = conn.execute(
+                "SELECT * FROM experiments ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM experiments WHERE github_login = ? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                (github_login, limit, offset),
+            ).fetchall()
         return [row_to_dict(r) for r in rows]
 
 
