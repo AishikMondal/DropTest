@@ -23,9 +23,28 @@ def health():
 
 
 async def call_dependency(client, service, payload):
-    response = await client.post(
-        f"{GATEWAY_URL}/proxy/{service}/api/v1/transactions", json=payload
-    )
+    try:
+        response = await client.post(
+            f"{GATEWAY_URL}/proxy/{service}/api/v1/transactions", json=payload
+        )
+    except httpx.TimeoutException:
+        return {
+            "status": "timeout",
+            "http_status": 504,
+            "via_gateway": True,
+            "gateway_header": None,
+            "gateway_request_id": None,
+            "error": "dependency timed out",
+        }
+    except httpx.RequestError:
+        return {
+            "status": "unavailable",
+            "http_status": 502,
+            "via_gateway": True,
+            "gateway_header": None,
+            "gateway_request_id": None,
+            "error": "dependency unavailable",
+        }
     try:
         body = response.json()
     except ValueError:

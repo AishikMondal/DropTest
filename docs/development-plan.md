@@ -45,12 +45,23 @@ Original Phase 0–5 roadmap is retained. Additional work is tracked as subphase
 - [x] Inspect gateway logs for proxy evidence
 - [x] Verify only backend is published; no privileged mode or Docker socket mount
 
-## Phase 2 — Fault engine (not started)
+## Phase 2 — Fault engine (complete)
 
-- [ ] Tests for `LATENCY`, `TIMEOUT`, `UNAVAILABLE` (HTTP 503) and independent TTL
-- [ ] Implement fault injection behind `X-Gateway-Control-Token`
-- [ ] Keep all targets restricted to the fixed registry
-- [ ] Verify bounded duration (max `120` s) and automatic expiry
+- [x] Wrote Phase 2 integration tests (`tests/integration/test_phase2.py`, `tests/integration/test_phase2_host.py`) before implementation; added TIMEOUT no-forward semantics test during verification
+- [x] Implemented gateway fault lease: LATENCY/TIMEOUT/UNAVAILABLE, single active fault, monotonic expiry, retired experiment IDs, stale-stop protection, concurrency lock
+- [x] Implemented control API: `POST/GET/DELETE /internal/faults` behind `X-Gateway-Control-Token`
+- [x] Added small backend gateway client (`backend/gateway_client.py`); no public fault-control API exposed
+- [x] Restricted targets to `payment`/`inventory` transaction paths; health/control/unaffected services unchanged
+- [x] Hardened proxy: `follow_redirects=False`, strips operator/gateway control tokens from upstream headers
+- [x] TIMEOUT semantics fixed and verified: gateway withholds then returns 504 without forwarding (prevents timed-out upstream execution)
+- [x] Host reachability blocker root cause: with backend only on an `internal: true` network, Docker Desktop Windows did not forward `127.0.0.1:8000` (container healthy, binding present, no host LISTEN). Confirmed by temporarily attaching backend to a non-internal network, which restored host access.
+- [x] Minimal fix: two networks — `internal` (`internal: true`) for gateway/checkout/payment/inventory (+ backend for gateway access) and `access` (normal bridge) for backend host publishing only. Backend remains published on `127.0.0.1:8000`; no internal service ports exposed.
+- [x] `docker compose -f docker-compose.yml config --quiet` passed
+- [x] `docker compose -f docker-compose.yml up --build -d --wait` succeeded; all five containers healthy
+- [x] Phase 1 integration regression: 17 passed (`tests/integration/test_phase1.py`)
+- [x] Phase 1 host boundary: 5 passed (`tests/integration/test_host_boundary.py`)
+- [x] Phase 2 integration: 10 passed (`tests/integration/test_phase2.py`)
+- [x] Phase 2 host-side: 2 passed (`tests/integration/test_phase2_host.py`) — gateway restart clears faults; expiry works while backend stopped
 
 ## Phase 3 — Experiments and persistence (not started)
 

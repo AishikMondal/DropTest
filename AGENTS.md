@@ -4,7 +4,7 @@ This file is for humans and coding agents working in this repository.
 
 ## Current scope
 
-Phase 1 only: core application (backend, gateway, sample services, registry, Compose, tests). Do not implement Phase 2 fault injection, experiments, metrics or frontend without explicit approval.
+Phase 2 complete (fault injection verified). Phase 3 not started: do not implement experiments, persistence, metrics or frontend without explicit approval.
 
 ## Repository map
 

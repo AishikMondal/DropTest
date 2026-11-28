@@ -80,6 +80,7 @@ services:
       SERVICE_REGISTRY: /config/services.json
       GATEWAY_URL: http://gateway:8080
       OPERATOR_TOKEN: ${OPERATOR_TOKEN:?Set OPERATOR_TOKEN in .env}
+      GATEWAY_CONTROL_TOKEN: ${GATEWAY_CONTROL_TOKEN:?Set GATEWAY_CONTROL_TOKEN in .env}
     volumes:
       - ./config:/config:ro
       - ./tests/integration:/tests:ro
@@ -100,8 +101,12 @@ services:
       start_period: 20s
     networks:
       - internal
+      - access
     restart: unless-stopped
 
 networks:
   internal:
+    driver: bridge
+    internal: true
+  access:
     driver: bridge
