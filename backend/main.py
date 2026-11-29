@@ -19,7 +19,8 @@ import imports
 import operator_auth
 from imports import router as imports_router
 
-REGISTRY_PATH = Path(os.getenv("SERVICE_REGISTRY", "/config/services.json"))
+DEFAULT_REGISTRY_PATH = Path(__file__).resolve().parent.parent / "config" / "services.json"
+REGISTRY_PATH = Path(os.getenv("SERVICE_REGISTRY", str(DEFAULT_REGISTRY_PATH)))
 GATEWAY_URL = os.getenv("GATEWAY_URL", "http://gateway:8080").rstrip("/")
 OPERATOR_TOKEN = os.getenv("OPERATOR_TOKEN", "")
 
