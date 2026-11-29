@@ -75,3 +75,34 @@ def stop_sync() -> httpx.Response:
 
 def status_sync() -> httpx.Response:
     return httpx.get(f"{RUNNER_URL}/internal/apps", headers=_headers(), timeout=CONTROL_TIMEOUT)
+
+
+async def telemetry(import_id: str) -> dict | None:
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(0.75)) as client:
+            response = await client.get(f"{RUNNER_URL}/internal/telemetry", headers=_headers())
+        if response.status_code != 200:
+            return None
+        data = response.json()
+        return data if isinstance(data, dict) and data.get("import_id") == import_id else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def telemetry_values(previous: dict | None, current: dict) -> dict[str, float]:
+    """CPU is cumulative cgroup usage divided by elapsed monotonic time; 100% = one core."""
+    def counter(sample: dict, key: str) -> int | None:
+        value = sample.get(key)
+        return value if type(value) is int and value >= 0 else None
+
+    values = {}
+    for field, metric in (("memory_bytes", "runner_memory_mib"), ("memory_limit_bytes", "runner_memory_limit_mib")):
+        value = counter(current, field)
+        if value is not None:
+            values[metric] = round(value / 1048576, 2)
+    if previous is not None:
+        a, b = counter(previous, "cpu_usage_usec"), counter(current, "cpu_usage_usec")
+        start, end = counter(previous, "monotonic_ns"), counter(current, "monotonic_ns")
+        if None not in (a, b, start, end) and b >= a and end > start:
+            values["runner_cpu_pct"] = round((b-a) * 100000 / (end-start), 2)
+    return values

@@ -78,7 +78,7 @@ From a real browser-run demo (Payment, LATENCY, 1500 ms, 20 s, automatic expiry)
 - Recovery time: **2.23 s**
 - Recovery threshold: **848.44 ms**
 
-Screenshots from real runs are in `docs/screenshots/` (`overview.png`, `configuration.png`, `live-experiment.png`, `completed-report.png`, `history.png`).
+Screenshots from real runs are in `docs/screenshots/` (`overview.png`, `configuration.png`, `live-experiment.png`, `completed-report.png`, `history.png`). Browser E2E captures use the `drop-test-e2e-` prefix so they do not overwrite these demo references.
 
 ## Known limitations
 

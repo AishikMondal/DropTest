@@ -1,11 +1,14 @@
-import { FlaskConical, History, KeyRound, LayoutDashboard, Radar } from "lucide-react";
+import { FlaskConical, GitCompare, Github, History, KeyRound, LayoutDashboard, Radar, ShieldCheck } from "lucide-react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 import { useOperatorToken } from "../hooks/useOperatorToken";
 import { TokenDialog } from "./TokenDialog";
 
 const NAV = [
+  { to: "/workspace", label: "GitHub workspace", icon: Github, end: false },
   { to: "/sandbox", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/demo", label: "Reviewed demo", icon: ShieldCheck, end: false },
   { to: "/create", label: "Create experiment", icon: FlaskConical, end: false },
+  { to: "/compare", label: "Compare runs", icon: GitCompare, end: false },
   { to: "/history", label: "History", icon: History, end: false },
 ];
 
@@ -21,14 +24,14 @@ export function Layout() {
         Skip to content
       </a>
       <div className="mx-auto flex min-h-screen max-w-[1500px] flex-col lg:flex-row">
-        <aside className="bg-panel/50 px-4 py-4 lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-64 lg:shrink-0 lg:flex-col lg:px-5 lg:py-7">
+        <aside className="border-b border-line bg-panel/50 px-4 lg:border-b-0 lg:border-r py-4 lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-64 lg:shrink-0 lg:flex-col lg:px-5 lg:py-7">
           <div className="flex items-center justify-between lg:block">
-            <Link to="/" className="group flex items-center gap-3 rounded-lg" aria-label="ChaosPilot home">
-              <span className="rounded-lg bg-violet-600 p-2 text-white transition group-hover:bg-violet-500">
-                <Radar size={18} />
+            <Link to="/" className="group flex items-center gap-3 rounded-lg" aria-label="DropTest home">
+              <span className="dt-brand-mark">
+                <Radar size={21} strokeWidth={2.2} />
               </span>
               <span>
-                <span className="block text-[15px] font-semibold tracking-[-0.01em] text-slate-50">ChaosPilot</span>
+                <span className="block text-[15px] font-semibold tracking-[-0.01em] text-slate-50">DropTest</span>
                 <span className="block text-xs text-slate-400">Local sandbox</span>
               </span>
             </Link>
@@ -41,7 +44,8 @@ export function Layout() {
             </button>
           </div>
 
-          <nav className="mt-5 flex gap-1 overflow-x-auto lg:mt-10 lg:flex-col" aria-label="Sandbox">
+          <p className="dt-eyebrow mt-9 hidden px-3 lg:block">WORKSPACE / LOCAL</p>
+          <nav className="mt-5 flex gap-1 overflow-x-auto lg:mt-3 lg:flex-col" aria-label="Sandbox">
             {NAV.map((item) => {
               const Icon = item.icon;
               return (
@@ -80,6 +84,7 @@ export function Layout() {
         </aside>
 
         <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-9">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4"><span className="dt-eyebrow">DROPTEST / RESILIENCE LAB</span><span className="dt-live-label"><ShieldCheck size={14} className="text-emerald-300" /> Reviewed local execution</span></div>
           <Outlet />
         </main>
       </div>

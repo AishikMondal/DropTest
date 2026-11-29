@@ -38,7 +38,7 @@ describe("ReportComparison", () => {
   it("reports recovery not observed explicitly", () => {
     render(<ReportComparison report={report({ recovery_observed: false, recovery_time_seconds: null })} />);
     expect(screen.getByText("Not observed")).toBeInTheDocument();
-    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.getByText("Recovery time").parentElement).toHaveTextContent("—");
   });
 
   it("warns that lower latency during failures is not a resilience win", () => {

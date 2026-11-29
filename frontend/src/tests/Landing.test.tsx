@@ -27,7 +27,7 @@ describe("Landing page", () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({ services: [] })));
     renderLanding();
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/survive failure/i);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/your code works\.will it survive failure/i);
     expect(screen.getAllByRole("button", { name: /sign in with github/i }).length).toBeGreaterThanOrEqual(1);
   });
 
@@ -101,8 +101,10 @@ describe("Landing page with GitHub configured", () => {
     stubAuth({ configured: true, authenticated: false, install_url: null, user: null });
     renderLanding();
 
-    const link = await screen.findByRole("link", { name: /sign in with github/i });
-    expect(link).toHaveAttribute("href", "/api/v1/auth/github/login");
+    const links = await screen.findAllByRole("link", { name: /sign in with github/i });
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute("href", "/api/v1/auth/github/login");
+    expect(links[1]).toHaveAttribute("href", "/api/v1/auth/github/login");
   });
 
   it("goes straight to the workspace when already signed in", async () => {
@@ -114,7 +116,9 @@ describe("Landing page with GitHub configured", () => {
     });
     renderLanding();
 
-    const link = await screen.findByRole("link", { name: /open your workspace/i });
-    expect(link).toHaveAttribute("href", "/workspace");
+    const links = await screen.findAllByRole("link", { name: /open your workspace/i });
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute("href", "/workspace");
+    expect(links[1]).toHaveAttribute("href", "/workspace");
   });
 });

@@ -120,6 +120,18 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 PRIMARY KEY (github_user_id, owner, repo)
             );
+
+            CREATE TABLE IF NOT EXISTS comparison_reports (
+                id TEXT PRIMARY KEY,
+                baseline_experiment_id TEXT NOT NULL,
+                candidate_experiment_id TEXT NOT NULL,
+                project TEXT NOT NULL,
+                fingerprint TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (baseline_experiment_id) REFERENCES experiments(id),
+                FOREIGN KEY (candidate_experiment_id) REFERENCES experiments(id)
+            );
             """
         )
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(idempotency_keys)")}
@@ -129,6 +141,15 @@ def init_db() -> None:
         for column in ("import_id", "project", "commit_sha", "github_login", "plan"):
             if column not in experiment_columns:
                 conn.execute(f"ALTER TABLE experiments ADD COLUMN {column} TEXT")
+        experiment_columns = {row["name"] for row in conn.execute("PRAGMA table_info(experiments)")}
+        for column, sql_type in (
+            ("duration_seconds", "INTEGER"),
+            ("workload_id", "TEXT"),
+            ("assertion_id", "TEXT"),
+            ("runtime_config", "TEXT"),
+        ):
+            if column not in experiment_columns:
+                conn.execute(f"ALTER TABLE experiments ADD COLUMN {column} {sql_type}")
         ensure_single_active_index(conn)
 
 
@@ -176,6 +197,8 @@ def row_to_dict(row: sqlite3.Row | None) -> dict | None:
     d = dict(row)
     if "fault_params" in d and isinstance(d["fault_params"], str):
         d["fault_params"] = json.loads(d["fault_params"])
+    if "runtime_config" in d and isinstance(d["runtime_config"], str):
+        d["runtime_config"] = json.loads(d["runtime_config"])
     if isinstance(d.get("plan"), str):
         d["plan"] = json.loads(d["plan"])
     return d

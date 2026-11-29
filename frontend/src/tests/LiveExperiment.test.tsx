@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, Link } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OperatorTokenProvider } from "../hooks/useOperatorToken";
 import { LiveExperiment } from "../pages/LiveExperiment";
@@ -56,6 +56,8 @@ describe("LiveExperiment", () => {
     renderLive();
 
     expect(await screen.findByRole("heading", { name: EXPERIMENT.name })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Execution pipeline" })).toBeInTheDocument();
+    expect(screen.getByText(/generic repository discovery is not implemented/i)).toBeInTheDocument();
     expect(screen.getByText("aaaaaaa")).toBeInTheDocument();
     expect(headers.every((value) => value === null)).toBe(true);
   });
@@ -65,6 +67,36 @@ describe("LiveExperiment", () => {
     renderLive();
 
     expect(await screen.findByRole("button", { name: /enter operator token/i })).toBeInTheDocument();
+  });
+
+  it("ignores a stale detail response after navigating to another experiment", async () => {
+    let releaseSlow!: () => void;
+    const slowResponse = new Promise<Response>((resolve) => {
+      releaseSlow = () => resolve(response({ ...EXPERIMENT, id: "exp_slow", name: "stale old run" }));
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("exp_slow")) return slowResponse;
+      if (url.includes("exp_fast") && url.endsWith("/observations")) return response({ experiment_id: "exp_fast", observations: [], count: 0 });
+      if (url.includes("exp_fast")) return response({ ...EXPERIMENT, id: "exp_fast", name: "current fast run", project: null, commit_sha: null, import_id: null });
+      return response({ detail: "not found" }, 404);
+    }));
+    render(
+      <OperatorTokenProvider>
+        <MemoryRouter initialEntries={["/experiments/exp_slow"]}>
+          <Link to="/experiments/exp_fast">Open newer run</Link>
+          <Routes><Route path="/experiments/:id" element={<LiveExperiment />} /></Routes>
+        </MemoryRouter>
+      </OperatorTokenProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("link", { name: "Open newer run" }));
+    expect(await screen.findByRole("heading", { name: "current fast run" })).toBeInTheDocument();
+    await waitFor(() => expect(typeof releaseSlow).toBe("function"));
+    releaseSlow();
+
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "stale old run" })).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "current fast run" })).toBeInTheDocument();
   });
 });
 
@@ -144,4 +176,3 @@ describe("LiveExperiment evidence", () => {
     expect(screen.getByText("-100%")).toBeInTheDocument();
   });
 });
-

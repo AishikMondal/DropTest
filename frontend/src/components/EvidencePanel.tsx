@@ -1,4 +1,4 @@
-import { CheckCircle2, GitCompareArrows, Lightbulb, XCircle } from "lucide-react";
+import { CheckCircle2, CircleHelp, GitCompareArrows, Lightbulb, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { ApprovedPlan, Comparison, EvidenceCard, Experiment } from "../api/types";
@@ -6,8 +6,8 @@ import type { ApprovedPlan, Comparison, EvidenceCard, Experiment } from "../api/
 function Check({ ok, label }: { ok: boolean | null; label: string }) {
   return (
     <li className="flex items-center gap-2 text-sm">
-      {ok ? <CheckCircle2 size={15} className="text-emerald-300" /> : <XCircle size={15} className="text-red-300" />}
-      <span className={ok ? "text-slate-200" : "text-red-200"}>{label}</span>
+      {ok === null ? <CircleHelp size={15} className="text-slate-400" /> : ok ? <CheckCircle2 size={15} className="text-emerald-300" /> : <XCircle size={15} className="text-red-300" />}
+      <span className={ok === null ? "text-slate-400" : ok ? "text-slate-200" : "text-red-200"}>{label}</span>
     </li>
   );
 }
@@ -86,6 +86,7 @@ export function EvidencePanel({
         <Status value={evidence.slo.status} />
       </div>
 
+      <p className="mt-2 text-xs text-slate-400">Deterministic evidence analysis · evaluated against the approved plan</p>
       <div className="mt-4 grid gap-5 lg:grid-cols-2">
         <div className="space-y-3 text-sm">
           <div>
@@ -108,7 +109,7 @@ export function EvidencePanel({
         <div>
           <p className="text-xs font-medium text-slate-400">Plan limits during the fault</p>
           {evidence.slo.status === "NO DATA" ? (
-            <p className="mt-2 text-sm text-slate-300">No fault-phase data to check.</p>
+            <p className="mt-2 text-sm text-slate-300">Fault-phase data is missing or insufficient to check every limit.</p>
           ) : (
             <ul className="mt-2 space-y-1.5">
               <Check ok={evidence.slo.latency_ok} label={`P95 at most ${plan.max_p95_latency_ms} ms (was ${num(evidence.slo.fault_p95_ms, " ms")})`} />

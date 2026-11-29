@@ -80,7 +80,7 @@ class HostBoundaryTest(unittest.TestCase):
         self.assertNotIn("/var/run/docker.sock", text)
         self.assertNotIn("network_mode: host", text)
 
-    def test_compose_declares_six_application_services(self):
+    def test_compose_declares_seven_application_services(self):
         text = Path("docker-compose.yml").read_text(encoding="utf-8")
         config = json.loads(subprocess.run(
             ["docker", "compose", "config", "--format", "json"],
@@ -88,7 +88,7 @@ class HostBoundaryTest(unittest.TestCase):
             text=True,
             check=True,
         ).stdout)
-        expected = {"backend", "frontend", "gateway", "checkout", "payment", "inventory"}
+        expected = {"backend", "frontend", "gateway", "checkout", "payment", "inventory", "runner"}
         self.assertEqual(set(config["services"]), expected)
         self.assertIn("services", text)
 

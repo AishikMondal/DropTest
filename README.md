@@ -1,18 +1,21 @@
-# ChaosPilot
+# DropTest
+> Final integration: read [FINAL-HANDOFF](docs/FINAL-HANDOFF.md) and [technical pitch guide](docs/PITCH.md) before startup or release.
 
-ChaosPilot is a local-only resilience testing sandbox. It injects controlled HTTP-level faults into explicitly configured synthetic microservices and records how the system behaves before, during and after each experiment.
 
-**Status: Phase 5 — final verification and demo readiness (complete).** See [docs/development-plan.md](docs/development-plan.md) and [docs/demo-guide.md](docs/demo-guide.md).
+DropTest (formerly ChaosPilot) is a local-only resilience testing sandbox. It injects controlled HTTP-level faults into explicitly configured synthetic microservices and records how the system behaves before, during and after each experiment.
 
-> ChaosPilot performs controlled HTTP-level fault injection in a local synthetic microservice sandbox. It is **not** production infrastructure chaos engineering.
+**Status: V1 Phase 4 is stable; V2 development is in progress.** See [docs/development-plan.md](docs/development-plan.md) and [docs/demo-guide.md](docs/demo-guide.md).
+
+> DropTest performs controlled HTTP-level fault injection in a local synthetic microservice sandbox. It is **not** production infrastructure chaos engineering.
 
 ## What it does
 
-- Runs 6 local Docker containers: frontend, backend, gateway, checkout, payment, inventory.
+- Compose defines 7 local containers: frontend, backend, gateway, checkout, payment, inventory and the imported-app runner.
 - The browser talks only to the frontend/backend on localhost. The frontend never calls the gateway.
 - Checkout calls Payment and Inventory through the internal gateway. The gateway only proxies allowlisted service names from `config/services.json`.
 - Supported fault types: `LATENCY`, `TIMEOUT`, `UNAVAILABLE` (HTTP 503). Targets: `payment` or `inventory`.
 - One active experiment at a time. Gateway owns fault expiry. SQLite persists experiment history in a Docker volume.
+- Optional V2 GitHub flow supports authorized repository selection, pinned commit imports, per-repository execution consent and a constrained runner for a narrow FastAPI workload contract. Generic project discovery and arbitrary service topologies are not implemented.
 
 ## Prerequisites
 
@@ -24,14 +27,14 @@ ChaosPilot is a local-only resilience testing sandbox. It injects controlled HTT
 
 ```powershell
 copy .env.example .env
-# Edit .env: set OPERATOR_TOKEN and GATEWAY_CONTROL_TOKEN to long random values
+# Set OPERATOR_TOKEN, GATEWAY_CONTROL_TOKEN and RUNNER_CONTROL_TOKEN to separate long random values
 
 docker compose up --build -d --wait
 ```
 
 Open the dashboard: <http://127.0.0.1:3000>
 
-The backend API is also on <http://127.0.0.1:8000>. Internal services (gateway 8080, checkout/payment/inventory 8000) are not published to the host.
+The backend API is also on <http://127.0.0.1:8000>. Internal services (gateway 8080, checkout/payment/inventory 8000 and runner 9000/8100) are not published to the host.
 
 ## Operator token
 
@@ -61,6 +64,7 @@ Never run `docker compose down -v`, Docker system prune, or destructive database
 - Every injected fault has automatic gateway-owned expiry.
 - No privileged containers and no Docker socket mounts.
 - No credentials in tracked files. `OPERATOR_TOKEN` and `GATEWAY_CONTROL_TOKEN` are separate secrets.
+- Imported code requires explicit per-repository consent and runs only in the constrained runner; the default `runc` shares the host kernel, so this remains a reviewed local demo boundary, not a public multi-tenant sandbox.
 
 ## Repository layout
 
@@ -113,5 +117,5 @@ It prints what it found, the plan, the result against the plan's pass/fail limit
 - Local synthetic sandbox only; not a production chaos platform.
 - Single active experiment; fixed allowlist targets.
 - Frontend bundle is ~636 kB minified (build warning only); acceptable for local demo.
-- npm audit reports dev/build dependency vulnerabilities; no broad automatic upgrades applied.
+- Focused frontend pins were updated to patched React Router 6, PostCSS, Vite 6 and Vitest 2 releases. `npm audit` still reports 8 advisories (5 moderate, 1 high, 2 critical; 2 moderate affect production dependencies); npm identifies React Router 7 and Vitest 5 as the remaining major-upgrade paths, so they were not forced into this stable V1 stack.
 - `docker compose up --build -d --wait` can occasionally report an exit code despite all containers becoming healthy; confirm with `docker compose ps`.

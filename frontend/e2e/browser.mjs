@@ -38,7 +38,7 @@ async function enterToken() {
 try {
   await page.goto(`${base}/sandbox`, { waitUntil: "networkidle" });
   await page.getByText("3/3").waitFor();
-  await page.screenshot({ path: join(shots, "overview.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-e2e-overview.png"), fullPage: true });
 
   await page.getByRole("button", { name: /Set operator token/ }).click();
   await page.getByPlaceholder("X-Operator-Token value").fill(operatorToken);
@@ -49,7 +49,7 @@ try {
   await page.locator("#experiment-name").fill(name);
   const numbers = page.locator('input[type="number"]');
   await numbers.last().fill("15");
-  await page.screenshot({ path: join(shots, "create.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-e2e-create.png"), fullPage: true });
   await page.getByRole("button", { name: "Start experiment" }).click();
 
   await page.waitForURL(/\/experiments\/exp_/);
@@ -57,13 +57,13 @@ try {
   await page.locator(".recharts-line").first().waitFor();
   const countdown = await page.getByText(/Fault ends in \d+s/).innerText();
   assert.match(countdown, /Fault ends in \d+s/);
-  await page.screenshot({ path: join(shots, "live.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-e2e-live.png"), fullPage: true });
 
   await page.waitForTimeout(4000);
   await page.getByRole("button", { name: "Stop experiment" }).click();
   await page.getByRole("button", { name: "Confirm stop" }).click();
   await page.getByText("Experiment stopped manually").waitFor({ timeout: 60000 });
-  await page.screenshot({ path: join(shots, "stopped.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-e2e-stopped.png"), fullPage: true });
 
   // Refresh loses the in-memory token by design; the experiment state must be recoverable.
   await page.reload({ waitUntil: "networkidle" });
@@ -76,7 +76,7 @@ try {
   await page.getByRole("cell", { name }).click();
   await page.getByText("Median latency").waitFor();
   await page.getByText("During fault").first().waitFor();
-  await page.screenshot({ path: join(shots, "history.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-e2e-history.png"), fullPage: true });
 
   const stored = await page.evaluate(() => ({
     local: Object.keys(localStorage),

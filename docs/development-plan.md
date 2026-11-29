@@ -96,6 +96,14 @@ Original Phase 0–5 roadmap is retained. Additional work is tracked as subphase
 
 ## Notes / residual risk
 
+## V2 status (in progress)
+
+The repository already includes GitHub user authorization, authorized repository search, branch/commit resolution, consented exact-commit imports, and a constrained runner for the fixed FastAPI transaction fixture contract. The Workspace also displays the resolved author and available GitHub check-run names/statuses; unavailable check permissions are shown as unavailable rather than as an empty successful result. GitHub credentials are optional, and the current local environment reports GitHub as not configured.
+
+Still open from the V2 objective: generic repository discovery and runtime manifests, build/test pipeline stages, generic allowlisted service targets, trusted-runner CPU/memory telemetry, evidence-backed AI recommendations, and equivalent-run commit comparison. The imported-code runner defaults to `runc`, which shares the host kernel; it remains a local reviewed-demo boundary and is not suitable for public multi-tenant execution.
+
+Frontend dependency review applied focused non-major updates for React Router 6, PostCSS, Vite 6 and Vitest 2. Eight npm advisories remain; npm's suggested complete fixes require React Router 7 and Vitest 5 major upgrades, which were deferred to avoid destabilizing the V1 dashboard.
+
 - Phase 3 idempotency test updated to use a fixed name so it exercises same-config replay under the stricter Phase 4 idempotency contract (same key + different config now correctly 409).
 - Probe cadence fixed to 1s from probe start, preventing cold-start latency from consuming the 20s baseline sample budget.
 - Frontend bundle is a single 636 kB minified chunk (build warning only); acceptable for local sandbox, could be code-split later.

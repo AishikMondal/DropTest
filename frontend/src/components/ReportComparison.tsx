@@ -6,10 +6,13 @@ function Value({ value }: { value: string }) {
   return <span className="tabular-nums text-slate-200">{value}</span>;
 }
 
-function PhaseCell({ stats, metric }: { stats: PhaseStats; metric: "requests" | "median" | "p95" | "errors" | "timeouts" }) {
+function PhaseCell({ stats, metric }: { stats: PhaseStats; metric: "requests" | "median" | "p95" | "mean" | "p99" | "rate" | "errors" | "timeouts" }) {
   if (metric === "requests") return <Value value={String(stats.request_count)} />;
   if (metric === "median") return <Value value={formatMs(stats.median_latency_ms)} />;
   if (metric === "p95") return <Value value={formatMs(stats.p95_latency_ms)} />;
+  if (metric === "mean") return <Value value={formatMs(stats.average_latency_ms)} />;
+  if (metric === "p99") return <Value value={stats.p99_insufficient_data || stats.p99_latency_ms == null ? "Insufficient data" : formatMs(stats.p99_latency_ms)} />;
+  if (metric === "rate") return <Value value={stats.throughput_rps == null ? "—" : `${stats.throughput_rps} req/s`} />;
   if (metric === "errors") return <Value value={formatErrorRate(stats.error_rate)} />;
   return <Value value={String(stats.timeout_count)} />;
 }
@@ -32,8 +35,8 @@ export function ReportComparison({ report }: { report: ExperimentReport }) {
 
   return (
     <div className="space-y-4">
-      <div className="overflow-hidden rounded-xl border border-line">
-        <table className="w-full text-left text-sm">
+      <div className="overflow-x-auto rounded-xl border border-line">
+        <table className="w-full min-w-[520px] text-left text-sm">
           <thead className="bg-raised text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th className="px-4 py-3 font-medium">Metric</th>
@@ -57,6 +60,9 @@ export function ReportComparison({ report }: { report: ExperimentReport }) {
                 ["requests", "Requests"],
                 ["median", "Median latency"],
                 ["p95", "P95 latency"],
+                ["mean", "Average latency"],
+                ["p99", "P99 latency"],
+                ["rate", "Observed probe rate"],
                 ["errors", "Error rate"],
                 ["timeouts", "Timeouts"],
               ] as const

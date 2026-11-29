@@ -398,11 +398,42 @@ async def resolve_commit(
     data = await _github_get(session, f"/repos/{owner}/{repo}/branches/{quote(branch, safe='/')}", transport)
     commit = data.get("commit") or {}
     detail = commit.get("commit") or {}
+    sha = commit.get("sha")
+    checks_available = True
+    checks = []
+    if sha:
+        try:
+            check_data = await _github_get(
+                session,
+                f"/repos/{owner}/{repo}/commits/{sha}/check-runs",
+                transport,
+                {"per_page": MAX_RESULTS},
+            )
+            checks = [
+                {
+                    "name": str(item.get("name") or "Unnamed check"),
+                    "status": str(item.get("status") or "unknown"),
+                    "conclusion": item.get("conclusion"),
+                }
+                for item in check_data.get("check_runs", [])[:MAX_RESULTS]
+            ]
+        except HTTPException as error:
+            if error.status_code != 404:
+                raise
+            checks_available = False
+    author = commit.get("author") or {}
+    author_detail = detail.get("author") or {}
     return {
         "owner": owner,
         "repo": repo,
         "branch": branch,
-        "sha": commit.get("sha"),
+        "sha": sha,
         "message": (detail.get("message") or "").split("\n", 1)[0],
         "committed_at": (detail.get("committer") or {}).get("date"),
+        "author": {
+            "name": author_detail.get("name") or author.get("login"),
+            "login": author.get("login"),
+        },
+        "checks_available": checks_available,
+        "checks": checks,
     }

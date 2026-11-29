@@ -50,6 +50,7 @@ class FakeGitHub:
     def __init__(self):
         self.fail_with = None
         self.calls = []
+        self.checks_unavailable = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(request)
@@ -83,7 +84,32 @@ class FakeGitHub:
             if path == f"/repos/team/checkout-api/branches/{name}":
                 return httpx.Response(
                     200,
-                    json={"name": name, "commit": {"sha": sha, "commit": {"message": message, "committer": {"date": "2026-11-20T10:00:00Z"}}}},
+                    json={
+                        "name": name,
+                        "commit": {
+                            "sha": sha,
+                            "author": {"login": "octo"},
+                            "commit": {
+                                "message": message,
+                                "author": {"name": "Octo Cat", "date": "2026-11-20T10:00:00Z"},
+                                "committer": {"date": "2026-11-20T10:00:00Z"},
+                            },
+                        },
+                    },
+                )
+        for sha in (SHA_MAIN, SHA_FIX):
+            if path == f"/repos/team/checkout-api/commits/{sha}/check-runs":
+                if self.checks_unavailable:
+                    return httpx.Response(404)
+                return httpx.Response(
+                    200,
+                    json={
+                        "total_count": 2,
+                        "check_runs": [
+                            {"name": "tests", "status": "completed", "conclusion": "success", "html_url": "https://github.com/team/checkout-api/actions/runs/1"},
+                            {"name": "build", "status": "in_progress", "conclusion": None, "html_url": "https://github.com/team/checkout-api/actions/runs/2"},
+                        ],
+                    },
                 )
         return httpx.Response(404, json={"message": "Not Found"})
 
@@ -257,10 +283,28 @@ def test_branches_and_commit_resolution(client, configured):
         "sha": SHA_MAIN,
         "message": "Initial checkout",
         "committed_at": "2026-11-20T10:00:00Z",
+        "author": {"name": "Octo Cat", "login": "octo"},
+        "checks_available": True,
+        "checks": [
+            {"name": "tests", "status": "completed", "conclusion": "success"},
+            {"name": "build", "status": "in_progress", "conclusion": None},
+        ],
     }
     fix = client.get("/api/v1/github/repositories/team/checkout-api/commits/fix/timeout")
     assert fix.status_code == 200
     assert fix.json()["sha"] == SHA_FIX
+
+
+def test_commit_resolution_keeps_metadata_when_checks_are_unavailable(client, configured, fake):
+    sign_in(client)
+    fake.checks_unavailable = True
+
+    response = client.get("/api/v1/github/repositories/team/checkout-api/commits/main")
+
+    assert response.status_code == 200
+    assert response.json()["author"] == {"name": "Octo Cat", "login": "octo"}
+    assert response.json()["checks_available"] is False
+    assert response.json()["checks"] == []
 
 
 def test_unreachable_repository_is_404(client, configured):

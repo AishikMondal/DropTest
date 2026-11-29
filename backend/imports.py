@@ -33,6 +33,12 @@ import operator_auth
 router = APIRouter()
 
 IMPORTS_DIR = Path(os.getenv("IMPORTS_DIR", "/imports"))
+DEMO_FIXTURES_DIR = Path(os.getenv("DEMO_FIXTURES_DIR", "/fixtures/chaospilot-fixture"))
+DEMO_PROJECT = "DropTest/reviewed-fixture"
+DEMO_OWNER = "DropTest"
+DEMO_REPO = "reviewed-fixture"
+DEMO_REVISIONS = {"commit-a": "commit-a", "commit-b": "commit-b"}
+DEMO_FILES = ("main.py", "requirements.txt")
 
 MAX_ARCHIVE_BYTES = 5 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 5 * 1024 * 1024
@@ -182,6 +188,8 @@ class ImportRequest(BaseModel):
 
 
 def _public(row) -> dict:
+    is_demo = row["github_login"] == "local-demo" and row["owner"] == DEMO_OWNER and row["repo"] == DEMO_REPO
+    is_local = row["owner"] == LOCAL_OWNER and row["github_login"] == "operator"
     return {
         "id": row["id"],
         "project": row["project"],
@@ -193,7 +201,95 @@ def _public(row) -> dict:
         "file_count": row["file_count"],
         "size_bytes": row["size_bytes"],
         "created_at": row["created_at"],
+        "source_type": "reviewed_demo" if is_demo else "local" if is_local else "github",
+        "revision": _demo_revision_for_sha(row["sha"]) if is_demo else None,
+        "revision_kind": "source_tree" if (is_demo or is_local) else "commit",
     }
+
+
+def _git_tree_sha(files: dict[str, bytes]) -> str:
+    entries = b"".join(
+        b"100644 " + filename.encode("ascii") + b"\0" + bytes.fromhex(
+            hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content, usedforsecurity=False).hexdigest()
+        )
+        for filename, content in sorted(files.items())
+    )
+    header = b"tree " + str(len(entries)).encode() + b"\0"
+    return hashlib.sha1(header + entries, usedforsecurity=False).hexdigest()
+
+
+def _demo_revision_for_sha(sha: str) -> str | None:
+    for revision, directory in DEMO_REVISIONS.items():
+        source = DEMO_FIXTURES_DIR / directory
+        try:
+            files = {filename: (source / filename).read_bytes() for filename in DEMO_FILES}
+        except OSError:
+            continue
+        if _git_tree_sha(files) == sha:
+            return revision
+    return None
+
+
+def create_reviewed_demo_import(revision: str) -> dict:
+    """Register only the two checked-in fixture revisions; arbitrary paths are never accepted."""
+    if revision not in DEMO_REVISIONS:
+        raise ValueError("revision must be commit-a or commit-b")
+    source = DEMO_FIXTURES_DIR / DEMO_REVISIONS[revision]
+    files: dict[str, bytes] = {}
+    for filename in DEMO_FILES:
+        path = source / filename
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(source.resolve()):
+            raise RuntimeError(f"reviewed fixture is missing {filename}")
+        files[filename] = path.read_bytes()
+    size_bytes = sum(len(content) for content in files.values())
+    if size_bytes > MAX_EXTRACTED_BYTES or any(len(content) > MAX_FILE_BYTES for content in files.values()):
+        raise RuntimeError("reviewed fixture exceeds runner import limits")
+    reason = _check_supported_from_files(files)
+    if reason:
+        raise RuntimeError(f"reviewed fixture is no longer runner-compatible: {reason}")
+
+    sha = _git_tree_sha(files)
+    import_id = f"imp_demo{revision[-1]}"
+    destination = IMPORTS_DIR / import_id / "src"
+    if destination.is_dir():
+        existing = get_import(import_id)
+        if existing and existing["sha"] == sha:
+            return existing
+
+    staging = IMPORTS_DIR / import_id / f".staging-{secrets.token_hex(4)}"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    try:
+        for filename, content in files.items():
+            target = staging / filename
+            target.write_bytes(content)
+            os.chmod(target, 0o644)
+        shutil.rmtree(destination, ignore_errors=True)
+        staging.rename(destination)
+        os.chmod(destination, 0o755)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO imports (id, project, owner, repo, sha, status, reason, file_count, size_bytes, "
+            "github_login, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (import_id, DEMO_PROJECT, DEMO_OWNER, DEMO_REPO, sha, "ready", None, len(files), size_bytes, "local-demo", db.utc_now()),
+        )
+        row = conn.execute("SELECT * FROM imports WHERE id=?", (import_id,)).fetchone()
+    return _public(row)
+
+
+def _check_supported_from_files(files: dict[str, bytes]) -> str | None:
+    if "main.py" not in files:
+        return "No main.py at the top of the reviewed fixture."
+    requirements = files.get("requirements.txt", b"").decode("utf-8", errors="replace")
+    for raw in requirements.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line and _requirement_name(line) not in RUNNER_PACKAGES:
+            return f"requirements.txt needs {_requirement_name(line)}, which the runner does not have."
+    return None
 
 
 def get_import(import_id: str) -> dict | None:
@@ -290,6 +386,8 @@ def read_import(import_id: str, request: Request, session: github_auth.Session =
     found = get_import(import_id)
     if not found:
         raise HTTPException(status_code=404, detail="import not found")
+    if found["source_type"] != "github" or not has_consent(session.user_id, found["owner"], found["repo"]):
+        raise HTTPException(status_code=404, detail="import not found")
     return found
 
 
@@ -314,10 +412,14 @@ def suggest_import_plan(
     if found["status"] != "ready" or not src.is_dir():
         raise HTTPException(status_code=409, detail="this import cannot run, so there is nothing to plan")
     discovery = advisor.discover(src)
+    try:
+        plan = advisor.suggest_plan(discovery, use_ai=use_ai)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
     return {
         "import_id": import_id,
         "discovery": discovery,
-        "plan": advisor.suggest_plan(discovery, use_ai=use_ai),
+        "plan": plan,
         "ai_available": bool(os.getenv("GROQ_API_KEY", "").strip()),
     }
 

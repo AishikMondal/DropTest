@@ -109,6 +109,9 @@ describe("Workspace", () => {
         sha: "b".repeat(40),
         message: "Add payment timeout",
         committed_at: "2026-11-20T10:00:00Z",
+        author: { name: "Octo Cat", login: "octo" },
+        checks_available: true,
+        checks: [{ name: "tests", status: "completed", conclusion: "success" }],
       },
       "/api/v1/github/repositories/team/checkout-api/commits/main": {
         owner: "team",
@@ -117,6 +120,9 @@ describe("Workspace", () => {
         sha: "a".repeat(40),
         message: "Initial checkout",
         committed_at: "2026-11-20T10:00:00Z",
+        author: { name: "Octo Cat", login: "octo" },
+        checks_available: true,
+        checks: [{ name: "tests", status: "completed", conclusion: "success" }],
       },
     });
     renderWorkspace();
@@ -130,6 +136,9 @@ describe("Workspace", () => {
     fireEvent.change(branch, { target: { value: "fix/timeout" } });
     expect(await screen.findByText("bbbbbbb")).toBeInTheDocument();
     expect(screen.getByText("Add payment timeout")).toBeInTheDocument();
+    expect(screen.getByText("By Octo Cat")).toBeInTheDocument();
+    expect(screen.getByText("tests")).toBeInTheDocument();
+    expect(screen.getByText("success")).toBeInTheDocument();
   });
 
   it("filters repositories as you type", async () => {
@@ -178,6 +187,9 @@ const COMMIT_ROUTES = {
     sha: "a".repeat(40),
     message: "Initial checkout",
     committed_at: "2026-11-20T10:00:00Z",
+    author: { name: "Octo Cat", login: "octo" },
+    checks_available: true,
+    checks: [{ name: "tests", status: "completed", conclusion: "success" }],
   },
 };
 
@@ -399,4 +411,3 @@ describe("Workspace advisor", () => {
     expect(call?.body).toMatchObject({ fault_type: "TIMEOUT", plan: { fault_type: "TIMEOUT", planner_source: "rules, edited" } });
   });
 });
-

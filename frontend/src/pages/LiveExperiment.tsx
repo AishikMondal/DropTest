@@ -1,14 +1,15 @@
-import { AlertTriangle, ArrowLeft, Clock3, OctagonX, Square, TimerReset } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, ArrowLeft, Clock3, OctagonX, Square } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
-import { formatErrorRate, formatMs, remainingSeconds } from "../api/format";
+import { remainingSeconds } from "../api/format";
 import type { Experiment, Observation } from "../api/types";
-import { DependencyChart, LatencyChart } from "../components/LatencyChart";
-import { MetricCard } from "../components/MetricCard";
+import { DependencyChart } from "../components/LatencyChart";
+import { MissionTelemetry } from "../components/MissionTelemetry";
 import { ReportComparison } from "../components/ReportComparison";
 import { StatusBadge } from "../components/StatusBadge";
 import { EventTimeline } from "../components/EventTimeline";
+import { ExecutionPipeline } from "../components/ExecutionPipeline";
 import { EvidencePanel } from "../components/EvidencePanel";
 import { useOperatorToken } from "../hooks/useOperatorToken";
 import { usePolling } from "../hooks/usePolling";
@@ -37,6 +38,7 @@ export function LiveExperiment() {
   const [stopping, setStopping] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [, setTick] = useState(0);
+  const loadGeneration = useRef(0);
   // Without the operator token, the GitHub session can still read the user's own runs.
   const [needsToken, setNeedsToken] = useState(false);
 
@@ -48,15 +50,19 @@ export function LiveExperiment() {
 
   const load = useCallback(async () => {
     if (!id) return;
+    const generation = ++loadGeneration.current;
+    const requestedId = id;
     try {
       const [detail, obs] = await Promise.all([
         api.getExperiment(token, id),
         api.observations(token, id),
       ]);
+      if (loadGeneration.current !== generation || requestedId !== id) return;
       setExperiment(detail);
       setObservations(obs.observations);
       setError(null);
     } catch (caught) {
+      if (loadGeneration.current !== generation || requestedId !== id) return;
       if (caught instanceof ApiError && caught.status === 401) {
         if (token) openTokenDialog();
         else setNeedsToken(true);
@@ -64,9 +70,20 @@ export function LiveExperiment() {
         setError(caught instanceof Error ? caught.message : "Could not load experiment");
       }
     } finally {
-      setLoading(false);
+      if (loadGeneration.current === generation && requestedId === id) setLoading(false);
     }
   }, [token, id, openTokenDialog]);
+
+  useEffect(() => {
+    loadGeneration.current += 1;
+    setExperiment(null);
+    setObservations([]);
+    setError(null);
+    setLoading(true);
+    return () => {
+      loadGeneration.current += 1;
+    };
+  }, [id]);
 
   usePolling(
     load,
@@ -132,15 +149,9 @@ export function LiveExperiment() {
   const report = experiment.report;
   const remaining = remainingSeconds(experiment.events, experiment.duration_seconds);
   const currentPhase = phaseIndex(experiment);
-  const totalSamples = report
-    ? report.before.request_count + report.during.request_count + report.after.request_count
-    : observations.filter((item) => item.metric_name === "checkout_outcome").length;
-  const duringErrors = report?.during.error_count ?? null;
-  const duringTimeouts = report?.during.timeout_count ?? null;
-
   const countdown =
     experiment.phase === "BASELINE"
-      ? "Baseline window · 20s"
+      ? experiment.import_id ? "Baseline window · imported workload" : "Baseline window · 20s"
       : experiment.phase === "RUNNING"
         ? remaining !== null
           ? `Fault ends in ${remaining}s`
@@ -270,41 +281,13 @@ export function LiveExperiment() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="Samples" value={String(totalSamples)} hint="Checkout probes recorded" />
-        <MetricCard
-          label="During-fault errors"
-          value={duringErrors !== null ? String(duringErrors) : "—"}
-          hint={report ? formatErrorRate(report.during.error_rate) : "Report not ready"}
-          tone={duringErrors ? "failure" : "default"}
-        />
-        <MetricCard
-          label="Timeouts"
-          value={duringTimeouts !== null ? String(duringTimeouts) : "—"}
-          hint="During-fault requests that timed out"
-          tone={duringTimeouts ? "degraded" : "default"}
-          icon={<TimerReset size={14} />}
-        />
-        <MetricCard
-          label="During median"
-          value={formatMs(report?.during.median_latency_ms)}
-          hint={report?.during.insufficient_data ? "Insufficient samples" : `P95 ${formatMs(report?.during.p95_latency_ms)}`}
-          tone="violet"
-        />
-      </div>
-
-      <section className="rounded-xl border border-line bg-panel p-5">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-200">Checkout response time</h2>
-          <span className="text-[11px] text-slate-500">actual observations · 1s probes</span>
-        </div>
-        <LatencyChart observations={observations} metricName="checkout_latency_ms" />
-      </section>
+      <MissionTelemetry experiment={experiment} observations={observations} />
+      {experiment.import_id ? <ExecutionPipeline experiment={experiment} /> : null}
 
       <section className="rounded-xl border border-line bg-panel p-5">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-200">Dependency measurements</h2>
-          <span className="text-[11px] text-slate-500">only where checkout observed a response</span>
+          <span className="text-[11px] text-slate-500">only where the workload observed a response</span>
         </div>
         <DependencyChart observations={observations} />
       </section>

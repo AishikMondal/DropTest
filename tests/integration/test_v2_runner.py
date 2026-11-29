@@ -424,6 +424,125 @@ def test_unknown_import_is_rejected():
     created = httpx.post(f"{BACKEND}/api/v1/experiments", cookies=cookies, json=run_body("imp_doesnotexist"), timeout=10)
     assert created.status_code == 400
 
+def test_reviewed_demo_revision_runs_imported_app_without_github():
+    wait_idle()
+    imported = httpx.post(
+        f"{BACKEND}/api/v1/demo/imports",
+        headers=OP,
+        json={"revision": "commit-a"},
+        timeout=10,
+    )
+    assert imported.status_code == 201, imported.text
+    imported_body = imported.json()
+    assert imported_body["source_type"] == "reviewed_demo"
+    assert imported_body["revision"] == "commit-a"
+    assert imported_body["project"] == "DropTest/reviewed-fixture"
+    assert re.fullmatch(r"[0-9a-f]{40}", imported_body["sha"])
+
+    payload = {
+        **run_body(imported_body["id"]),
+        "name": "reviewed-demo-commit-a",
+        "fault_type": "UNAVAILABLE",
+        "params": {},
+    }
+    created = httpx.post(f"{BACKEND}/api/v1/experiments", headers=OP, json=payload, timeout=10)
+    assert created.status_code == 201, created.text
+    experiment_id = created.json()["id"]
+    wait_idle()
+
+    result = httpx.get(f"{BACKEND}/api/v1/experiments/{experiment_id}", headers=OP, timeout=10).json()
+    assert result["status"] == "completed"
+    assert result["project"] == imported_body["project"]
+    assert result["commit_sha"] == imported_body["sha"]
+    assert result["revision"] == "commit-a"
+    assert result["duration_seconds"] == 10
+    assert result["workload_id"] == "fastapi-transaction-v1"
+    assert result["assertion_id"] == "http-200-and-status-completed-v1"
+    assert result["runtime_config"]["runner_runtime"] == "runc"
+    listed = httpx.get(f"{BACKEND}/api/v1/experiments?limit=100", headers=OP, timeout=10).json()
+    history_item = next(item for item in listed["experiments"] if item["id"] == experiment_id)
+    assert history_item["revision"] == "commit-a"
+    assert history_item["source_type"] == "reviewed_demo"
+    event_types = [event["event_type"] for event in result["events"]]
+    assert "app_started" in event_types
+    assert "fault_activated" in event_types
+    assert result["report"]["during"]["error_rate"] == 1.0
+    during = result["report"]["during"]
+    assert during["average_latency_ms"] is not None
+    assert during["throughput_rps"] is not None
+    assert during["p99_sample_count"] == during["request_count"]
+    assert during["p99_latency_ms"] is None
+    assert during["p99_insufficient_data"] is True
+    assert runner_client.status_sync().json()["status"] == "idle"
+
+
+def test_demo_import_requires_operator_and_rejects_unknown_revision():
+    missing_auth = httpx.post(f"{BACKEND}/api/v1/demo/imports", json={"revision": "commit-a"}, timeout=5)
+    assert missing_auth.status_code == 401
+    unsupported = httpx.post(
+        f"{BACKEND}/api/v1/demo/imports",
+        headers=OP,
+        json={"revision": "main"},
+        timeout=5,
+    )
+    assert unsupported.status_code == 422
+
+
+def test_comparison_requires_equivalent_persisted_reviewed_runs():
+    imports_by_revision = {}
+    for revision in ("commit-a", "commit-b"):
+        response = httpx.post(
+            f"{BACKEND}/api/v1/demo/imports",
+            headers=OP,
+            json={"revision": revision},
+            timeout=10,
+        )
+        assert response.status_code == 201, response.text
+        imports_by_revision[revision] = response.json()
+
+    experiment_ids = {}
+    for revision, imported in imports_by_revision.items():
+        experiment_id = f"exp_compare_{revision[-1]}{uuid.uuid4().hex[:8]}"
+        experiment_ids[revision] = experiment_id
+        now = db.utc_now()
+        with db.connect() as conn:
+            conn.execute(
+                "INSERT INTO experiments (id,name,target_service,fault_type,fault_params,status,created_at,started_at,ended_at,"
+                "gateway_fault_id,import_id,project,commit_sha,github_login,duration_seconds,workload_id,assertion_id,runtime_config) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (experiment_id, f"comparison-{revision}", "payment", "UNAVAILABLE", "{}", "completed", now, now, now,
+                 experiment_id, imported["id"], imported["project"], imported["sha"], "local-demo", 10, "fastapi-transaction-v1", "http-200-and-status-completed-v1", '{"runner_runtime":"runc"}'),
+            )
+            for phase, count, outcome in (("before", 20, 1.0), ("during", 10, 0.0 if revision == "commit-a" else 1.0), ("after", 3, 1.0)):
+                for sample in range(count):
+                    recorded_at = f"2026-01-01T00:{sample:02d}:00Z"
+                    db.insert_observation(conn, experiment_id, phase, "reviewed-fixture", "checkout_latency_ms", 100.0 + sample, recorded_at)
+                    db.insert_observation(conn, experiment_id, phase, "reviewed-fixture", "checkout_outcome", outcome, recorded_at)
+
+    comparison = httpx.post(
+        f"{BACKEND}/api/v1/comparisons",
+        headers=OP,
+        json={"baseline_experiment_id": experiment_ids["commit-a"], "candidate_experiment_id": experiment_ids["commit-b"]},
+        timeout=10,
+    )
+    assert comparison.status_code == 201, comparison.text
+    body = comparison.json()
+    assert body["classification"] == "Improved"
+    assert body["baseline"]["revision"] == "commit-a"
+    assert body["candidate"]["revision"] == "commit-b"
+    assert body["baseline"]["commit_sha"] != body["candidate"]["commit_sha"]
+    assert len(body["fingerprint"]) == 64
+    assert httpx.get(f"{BACKEND}/api/v1/comparisons/{body['id']}", headers=OP, timeout=5).json() == body
+
+    with db.connect() as conn:
+        conn.execute("UPDATE experiments SET target_service='inventory' WHERE id=?", (experiment_ids["commit-b"],))
+    incompatible = httpx.post(
+        f"{BACKEND}/api/v1/comparisons",
+        headers=OP,
+        json={"baseline_experiment_id": experiment_ids["commit-a"], "candidate_experiment_id": experiment_ids["commit-b"]},
+        timeout=10,
+    )
+    assert incompatible.status_code == 409
+
 
 def test_experiment_runs_against_an_imported_commit():
     """Full run on commit B through the running backend with a session only: boot, baseline, fault, recovery."""

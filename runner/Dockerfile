@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.
     && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin runner
 
 WORKDIR /srv/runner
-COPY main.py .
+COPY main.py telemetry.py .
 
 USER 10001
 EXPOSE 9000 8100

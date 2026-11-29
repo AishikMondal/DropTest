@@ -95,6 +95,7 @@ services:
       # V2 runner for imported commits.
       RUNNER_URL: http://runner:9000
       RUNNER_CONTROL_TOKEN: ${RUNNER_CONTROL_TOKEN:?Set RUNNER_CONTROL_TOKEN in .env}
+      RUNNER_RUNTIME: ${RUNNER_RUNTIME:-runc}
     volumes:
       - ./config:/config:ro
       - ./tests/integration:/tests:ro
@@ -126,7 +127,7 @@ services:
   # non-root, read-only root, no capabilities, imports mounted read-only.
   runner:
     build: ./runner
-    # Set RUNNER_RUNTIME=runsc on a public server with gVisor installed for a kernel boundary.
+    # Optional runsc adds isolation when installed; the MVP is still local reviewed execution only.
     runtime: ${RUNNER_RUNTIME:-runc}
     environment:
       RUNNER_CONTROL_TOKEN: ${RUNNER_CONTROL_TOKEN:?Set RUNNER_CONTROL_TOKEN in .env}

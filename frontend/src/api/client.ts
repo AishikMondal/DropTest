@@ -3,6 +3,7 @@ import type {
   Comparison,
   PlanSuggestion,
   CreateExperimentPayload,
+  ComparisonReport,
   Experiment,
   ExperimentList,
   GithubImport,
@@ -119,4 +120,16 @@ export const api = {
         .join("/")}`,
       null,
     ),
+  createDemoImport: (token: string, revision: "commit-a" | "commit-b") =>
+    request<GithubImport>("/api/v1/demo/imports", token, {
+      method: "POST",
+      body: JSON.stringify({ revision }),
+    }),
+  createComparison: (token: string, baselineExperimentId: string, candidateExperimentId: string) =>
+    request<ComparisonReport>("/api/v1/comparisons", token, {
+      method: "POST",
+      body: JSON.stringify({ baseline_experiment_id: baselineExperimentId, candidate_experiment_id: candidateExperimentId }),
+    }),
+  getComparison: (token: string, comparisonId: string) =>
+    request<ComparisonReport>(`/api/v1/comparisons/${encodeURIComponent(comparisonId)}`, token),
 };
