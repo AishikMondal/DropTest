@@ -301,3 +301,102 @@ describe("Workspace import and run", () => {
     expect(call?.body).toMatchObject({ import_id: "imp_abc123def456", target_service: "payment", fault_type: "TIMEOUT" });
   });
 });
+
+const PLAN_RESPONSE = {
+  import_id: "imp_abc123def456",
+  discovery: {
+    framework: "FastAPI",
+    endpoints: [
+      { method: "GET", path: "/health" },
+      { method: "POST", path: "/api/v1/transactions" },
+    ],
+    dependencies: ["inventory", "payment"],
+    timeouts: "none",
+    contract_ok: true,
+    contract_problems: [],
+  },
+  plan: {
+    target_service: "inventory",
+    fault_type: "UNAVAILABLE",
+    duration_seconds: 30,
+    max_p95_latency_ms: 1500,
+    max_error_rate_pct: 5,
+    max_recovery_seconds: 10,
+    rationale: "No dependency timeout was found.",
+    planner_source: "rules",
+    plan_hash: "abc123def456",
+  },
+  ai_available: true,
+};
+
+describe("Workspace advisor", () => {
+  async function importReady(routes: Record<string, unknown>, detail: Call[] = [], calls: string[] = []) {
+    stubApi({ ...COMMIT_ROUTES, "POST /api/v1/imports": READY_IMPORT, ...routes }, calls, detail);
+    await pickCommit();
+    fireEvent.click(screen.getByRole("button", { name: /import this commit/i }));
+    await screen.findByText(/ready to run/i);
+  }
+
+  it("shows what discovery found and fills the form from the suggested plan", async () => {
+    await importReady({ "/api/v1/imports/imp_abc123def456/plan": PLAN_RESPONSE });
+
+    expect(await screen.findByText(/No dependency timeout was found/)).toBeInTheDocument();
+    expect(screen.getByText("FastAPI")).toBeInTheDocument();
+    expect(screen.getByText(/no timeout set/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Break")).toHaveValue("inventory");
+    expect(screen.getByLabelText("Fault")).toHaveValue("UNAVAILABLE");
+    expect(screen.getByLabelText("Fault duration")).toHaveValue("30");
+    expect(screen.getByText(/p95 at most 1500 ms/i)).toBeInTheDocument();
+  });
+
+  it("asks Groq only after the user opts in", async () => {
+    const calls: string[] = [];
+    await importReady({ "/api/v1/imports/imp_abc123def456/plan": PLAN_RESPONSE }, [], calls);
+    await screen.findByText(/No dependency timeout was found/);
+    expect(calls.some((call) => call.includes("use_ai=true"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /ask ai/i }));
+    await waitFor(() => expect(calls).toContain("GET /api/v1/imports/imp_abc123def456/plan?use_ai=true"));
+  });
+
+  it("sends the approved plan with the run", async () => {
+    const detail: Call[] = [];
+    await importReady(
+      {
+        "/api/v1/imports/imp_abc123def456/plan": PLAN_RESPONSE,
+        "POST /api/v1/experiments": { id: "exp_v2run", status: "pending" },
+      },
+      detail,
+    );
+    await screen.findByText(/No dependency timeout was found/);
+
+    fireEvent.click(screen.getByRole("button", { name: /run experiment/i }));
+    expect(await screen.findByText("live experiment page")).toBeInTheDocument();
+    const call = detail.find((item) => item.method === "POST" && item.url === "/api/v1/experiments");
+    expect(call?.body).toMatchObject({
+      target_service: "inventory",
+      fault_type: "UNAVAILABLE",
+      duration_seconds: 30,
+      plan: { max_p95_latency_ms: 1500, max_error_rate_pct: 5, max_recovery_seconds: 10, target_service: "inventory" },
+    });
+  });
+
+  it("keeps the plan in step when the user edits the form", async () => {
+    const detail: Call[] = [];
+    await importReady(
+      {
+        "/api/v1/imports/imp_abc123def456/plan": PLAN_RESPONSE,
+        "POST /api/v1/experiments": { id: "exp_v2run", status: "pending" },
+      },
+      detail,
+    );
+    await screen.findByText(/No dependency timeout was found/);
+    fireEvent.change(screen.getByLabelText("Fault"), { target: { value: "TIMEOUT" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /run experiment/i }));
+    await screen.findByText("live experiment page");
+    const call = detail.find((item) => item.method === "POST" && item.url === "/api/v1/experiments");
+    expect(call?.body).toMatchObject({ fault_type: "TIMEOUT", plan: { fault_type: "TIMEOUT", planner_source: "rules, edited" } });
+  });
+});
+

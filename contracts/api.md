@@ -240,7 +240,17 @@ Supported project (runner contract):
 
 Errors: `401` no session, `403` no push access or no consent, `404` commit not reachable, unknown import or someone else's experiment, `409` an experiment is already active (one at a time across all users), `413` archive too large, `422` invalid body or unsafe archive, `428` consent required, `502` GitHub or runner error.
 
-## Errors
+## V2 local mode: test uncommitted code before committing
+
+Used by `cli/chaospilot.py test`. Operator-only: on a developer machine that is the person running ChaosPilot.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/local-imports?name=<folder>` | `X-Operator-Token` | Body: a gzipped tar of the folder with files at the archive root (the CLI never includes `.git`, `.env*`, keys, virtual environments, `node_modules` or build output). Same checks and limits as GitHub imports. The import has `owner: "local"`, `project: "local/<folder>"` and `sha` = a content hash of the files, so identical code reuses the same import. `201`, or `200` when reused |
+| `GET` | `/api/v1/imports/{id}/plan` | `X-Operator-Token`, or session with consent | The operator may ask for any import's plan, including local ones |
+| `POST` | `/api/v1/experiments` | `X-Operator-Token` for local imports | Local imports run only with the operator token; a GitHub session gets `403` |
+
+
 
 | Status | Meaning |
 | --- | --- |

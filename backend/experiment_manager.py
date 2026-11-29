@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+import advisor
 import db
 import gateway_client
 import imports
@@ -131,6 +132,8 @@ class ExperimentManager:
                 "import_id": found["id"], "project": found["project"], "commit_sha": found["sha"],
                 "github_login": str(payload.get("github_login") or ""),
             })
+            if payload.get("plan"):
+                clean["plan"] = payload["plan"]
         return clean
 
     async def create_experiment(self, payload: dict, idempotency_key: str | None = None) -> dict:
@@ -159,12 +162,13 @@ class ExperimentManager:
                     conn.execute(
                         """INSERT INTO experiments
                            (id,name,target_service,fault_type,fault_params,status,created_at,started_at,ended_at,
-                            gateway_fault_id,import_id,project,commit_sha,github_login)
-                           VALUES (?,?,?,?,?,?,?,NULL,NULL,NULL,?,?,?,?)""",
+                            gateway_fault_id,import_id,project,commit_sha,github_login,plan)
+                           VALUES (?,?,?,?,?,?,?,NULL,NULL,NULL,?,?,?,?,?)""",
                         (exp_id, clean["name"], clean["target_service"], clean["fault_type"],
                          json.dumps(clean["fault_params"]), "pending", now,
                          clean.get("import_id"), clean.get("project"), clean.get("commit_sha"),
-                         clean.get("github_login")),
+                         clean.get("github_login"),
+                         json.dumps(clean["plan"]) if clean.get("plan") else None),
                     )
                     db.insert_event(conn, exp_id, "created", "experiment reserved")
                     if idempotency_key:
@@ -223,6 +227,9 @@ class ExperimentManager:
         exp["events"] = db.get_events(experiment_id)
         report = self._compute_report_safe(experiment_id)
         exp["report"] = report
+        # V2: an evidence card once a run with an approved plan has finished.
+        if exp.get("plan") and exp["status"] in ("completed", "stopped", "failed"):
+            exp["evidence"] = advisor.evidence_card(report, exp["plan"])
         if self._active and self._active.experiment_id == experiment_id:
             exp["phase"] = self._active.phase
             exp["duration_seconds"] = self._active.duration_seconds
@@ -558,6 +565,12 @@ class ExperimentManager:
                 conn.execute("UPDATE experiments SET status=? WHERE id=?", (status, experiment_id))
 
     async def _finalize(self, experiment_id: str, status: str, message: str, cleanup_ok: bool = True) -> None:
+        # Stop an imported app before the run is reported as finished, so "completed" means it's gone.
+        if self._active and self._active.experiment_id == experiment_id and self._active.probe_url != CHECKOUT_PROBE_URL:
+            try:
+                await runner_client.stop()
+            except httpx.HTTPError:
+                pass
         with db.connect() as conn:
             if cleanup_ok:
                 conn.execute("UPDATE experiments SET status=?, ended_at=? WHERE id=?", (status, utc_now(), experiment_id))

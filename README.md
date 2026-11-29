@@ -96,6 +96,18 @@ npm run build
 npm run test:e2e
 ```
 
+## Test before you commit (CLI)
+
+`cli/chaospilot.py` runs the same fault test on the code in your current folder, before you commit it. It uses only the Python standard library and talks to a running ChaosPilot.
+
+```powershell
+set CHAOSPILOT_TOKEN=<OPERATOR_TOKEN from .env>
+cd C:\path\to\your\project
+python C:\Users\hp\DropTest\cli\chaospilot.py test
+```
+
+It prints what it found, the plan, the result against the plan's pass/fail limits and an evidence card, and compares with your previous run of the same folder. Exit code `0` means the plan passed, `1` failed, `2` could not run. Options: `--fault`, `--target`, `--duration`, `--ai` (ask Groq; sends names only, never code). `pack --list` shows exactly which files would be sent; `.git`, `.env*`, keys, virtual environments and `node_modules` never are. `install-hook` adds a Git `pre-commit` (or `--hook pre-push`) hook that runs the test first; skip it once with `git commit --no-verify`.
+
 ## Known limits
 
 - Local synthetic sandbox only; not a production chaos platform.

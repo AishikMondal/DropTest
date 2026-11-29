@@ -2,7 +2,9 @@
 
 Boundary (contracts/gateway.md, "Runner boundary"):
 - internal network only; non-root; read-only root filesystem; no capabilities;
-- /imports is mounted read-only, so an app cannot change its own or other code;
+- the backend sends each run's code in the start request (no shared disk, as on
+  Altare); it is unpacked into /tmp, which is wiped after every run, so nothing
+  one run changes reaches the next;
 - the app gets a minimal environment with no tokens;
 - this process marks itself non-dumpable, so the app (same uid) cannot read
   /proc/1/environ to find the runner control token.
@@ -13,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import ctypes
+import io
 import os
 import re
 import resource
@@ -20,12 +23,12 @@ import secrets
 import shutil
 import signal
 import sys
+import tarfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 
 PR_SET_DUMPABLE = 4
 try:
@@ -34,7 +37,9 @@ except (OSError, AttributeError):
     pass
 
 CONTROL_TOKEN = os.environ.get("RUNNER_CONTROL_TOKEN", "")
-IMPORTS_DIR = Path(os.getenv("IMPORTS_DIR", "/imports"))
+APPS_DIR = Path(os.getenv("RUNNER_APPS_DIR", "/tmp/apps"))
+MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
+MAX_FILES = 500
 APP_PORT = 8100
 START_DEADLINE_S = 20.0
 MAX_LIFETIME_S = 30 * 60
@@ -49,10 +54,6 @@ APP_ENV = {
 }
 
 app = FastAPI(title="ChaosPilot runner", version="1.0.0")
-
-
-class StartRequest(BaseModel):
-    import_id: str
 
 
 class State:
@@ -164,16 +165,57 @@ def health():
     return {"status": "ok", "service": "runner"}
 
 
+def _unpack(data: bytes, dest: Path) -> None:
+    """Unpacks the code the backend sent. The backend already checked it; check again anyway."""
+    dest.mkdir(parents=True)
+    count = 0
+    try:
+        archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:*")
+    except tarfile.TarError:
+        raise HTTPException(status_code=422, detail="code archive is not a valid tar file") from None
+    with archive:
+        for member in archive:
+            path = PurePosixPath(member.name)
+            if path.is_absolute() or ".." in path.parts or not path.parts:
+                raise HTTPException(status_code=422, detail=f"unsafe path in code archive: {member.name}")
+            target = dest.joinpath(*path.parts)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            if not member.isfile():
+                raise HTTPException(status_code=422, detail=f"links are not allowed in code archive: {member.name}")
+            count += 1
+            if count > MAX_FILES:
+                raise HTTPException(status_code=422, detail="code archive has too many files")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = archive.extractfile(member)
+            if source is None:
+                raise HTTPException(status_code=422, detail=f"unreadable file in code archive: {member.name}")
+            with source, open(target, "wb") as out:
+                shutil.copyfileobj(source, out)
+    if not (dest / "main.py").is_file():
+        raise HTTPException(status_code=422, detail="code archive has no main.py")
+
+
 @app.post("/internal/apps", dependencies=[Depends(require_control)])
-async def start_app(body: StartRequest):
-    if not IMPORT_ID_RE.match(body.import_id):
+async def start_app(request: Request, import_id: str = Query(max_length=40)):
+    if not IMPORT_ID_RE.match(import_id):
         raise HTTPException(status_code=422, detail="invalid import id")
-    src = IMPORTS_DIR / body.import_id / "src"
-    if not (src / "main.py").is_file():
-        raise HTTPException(status_code=422, detail="import not found in the runner")
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=422, detail="import not found: no code was sent")
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise HTTPException(status_code=413, detail="code archive is too large")
     async with state.lock:
+        # Stopping also wipes /tmp, so the previous run's code and files are gone first.
         await _stop_locked()
         state.log.clear()
+        src = APPS_DIR / import_id / "src"
+        try:
+            _unpack(data, src)
+        except HTTPException:
+            _wipe_tmp()
+            raise
         proc = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "uvicorn", "main:app",
             "--host", "0.0.0.0", "--port", str(APP_PORT), "--log-level", "warning",
@@ -186,7 +228,7 @@ async def start_app(body: StartRequest):
             start_new_session=True,
         )
         state.proc = proc
-        state.import_id = body.import_id
+        state.import_id = import_id
         state.started_at = time.time()
         state.reader = asyncio.create_task(_read_output(proc))
         problem = await _wait_healthy(proc)
@@ -195,7 +237,7 @@ async def start_app(body: StartRequest):
             await _stop_locked()
             raise HTTPException(status_code=422, detail={"reason": problem, "log": log})
         state.watchdog = asyncio.create_task(_expire(proc))
-        return {"status": "running", "import_id": body.import_id}
+        return {"status": "running", "import_id": import_id}
 
 
 @app.get("/internal/apps", dependencies=[Depends(require_control)])

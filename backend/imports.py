@@ -9,6 +9,7 @@ read-only. Nothing from the archive is executed here.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -20,12 +21,14 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+import advisor
 import db
 import github_auth
+import operator_auth
 
 router = APIRouter()
 
@@ -41,6 +44,7 @@ RUNNER_PACKAGES = {"fastapi", "httpx", "uvicorn", "pydantic", "starlette", "anyi
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 IMPORT_ID_RE = re.compile(r"^imp_[a-z0-9]{4,32}$")
+LOCAL_OWNER = "local"
 
 
 class ImportRejected(Exception):
@@ -105,8 +109,9 @@ def _check_supported(root: Path) -> str | None:
     return None
 
 
-def extract_archive(data: bytes, dest: Path) -> Extracted:
-    """Extracts a GitHub tarball into dest. Raises ImportRejected for unsafe or oversized archives."""
+def extract_archive(data: bytes, dest: Path, strip_top: bool = True) -> Extracted:
+    """Extracts a tarball into dest. GitHub tarballs wrap everything in one folder (strip_top);
+    CLI uploads put files at the root. Raises ImportRejected for unsafe or oversized archives."""
     if len(data) > MAX_ARCHIVE_BYTES:
         raise ImportRejected("archive is larger than 5 MB", 413)
     staging = dest.parent / f".staging-{secrets.token_hex(4)}"
@@ -125,7 +130,7 @@ def extract_archive(data: bytes, dest: Path) -> Extracted:
                 if raw.is_absolute() or ".." in raw.parts:
                     raise ImportRejected(f"unsafe path in archive: {member.name}")
                 # GitHub wraps everything in one top-level folder; drop it.
-                parts = raw.parts[1:]
+                parts = raw.parts[1:] if strip_top else tuple(part for part in raw.parts if part != ".")
                 if not parts:
                     if not member.isdir():
                         raise ImportRejected(f"unexpected file at archive root: {member.name}")
@@ -286,3 +291,97 @@ def read_import(import_id: str, request: Request, session: github_auth.Session =
     if not found:
         raise HTTPException(status_code=404, detail="import not found")
     return found
+
+
+@router.get("/api/v1/imports/{import_id}/plan")
+def suggest_import_plan(
+    import_id: str,
+    request: Request,
+    use_ai: bool = False,
+    x_operator_token: str | None = Header(default=None),
+):
+    """Static discovery of the imported code and a suggested plan. Advisory: nothing runs from here."""
+    operator = operator_auth.is_operator(x_operator_token)
+    session = None if operator else github_auth._load_session(request)
+    if not operator and session is None:
+        raise HTTPException(status_code=401, detail="sign in with GitHub")
+    found = get_import(import_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="import not found")
+    if session is not None and not has_consent(session.user_id, found["owner"], found["repo"]):
+        raise HTTPException(status_code=403, detail=f"confirm that ChaosPilot may run {found['project']} first")
+    src = IMPORTS_DIR / import_id / "src"
+    if found["status"] != "ready" or not src.is_dir():
+        raise HTTPException(status_code=409, detail="this import cannot run, so there is nothing to plan")
+    discovery = advisor.discover(src)
+    return {
+        "import_id": import_id,
+        "discovery": discovery,
+        "plan": advisor.suggest_plan(discovery, use_ai=use_ai),
+        "ai_available": bool(os.getenv("GROQ_API_KEY", "").strip()),
+    }
+
+
+# ---------- local mode: uncommitted code from the CLI ----------
+
+
+def _tree_hash(root: Path) -> str:
+    """A content hash of the files, so the same code always gets the same id."""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            digest.update(str(path.relative_to(root)).encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()[:40]
+
+
+@router.post("/api/v1/local-imports", status_code=201)
+async def create_local_import(
+    request: Request,
+    name: str = Query(max_length=100),
+    x_operator_token: str | None = Header(default=None),
+):
+    """Uncommitted code from `chaospilot test`. Operator-only: the person running this ChaosPilot."""
+    if not operator_auth.is_operator(x_operator_token):
+        raise HTTPException(status_code=401, detail="operator token required")
+    if not github_auth.REPO_RE.match(name) or name in {".", ".."}:
+        raise HTTPException(status_code=422, detail="name may only use letters, digits, '.', '_' and '-'")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_ARCHIVE_BYTES:
+            raise HTTPException(status_code=413, detail="folder is larger than 5 MB when packed")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+
+    staging_root = IMPORTS_DIR / f".local-{secrets.token_hex(6)}"
+    try:
+        result = extract_archive(data, staging_root / "src", strip_top=False)
+    except ImportRejected as error:
+        shutil.rmtree(staging_root, ignore_errors=True)
+        raise HTTPException(status_code=error.status_code, detail=error.reason) from None
+    content_sha = _tree_hash(staging_root / "src") if result.status == "ready" else hashlib.sha256(data).hexdigest()[:40]
+
+    with db.connect() as conn:
+        existing = conn.execute(
+            "SELECT * FROM imports WHERE owner=? AND repo=? AND sha=?", (LOCAL_OWNER, name, content_sha)
+        ).fetchone()
+    if existing and (existing["status"] != "ready" or (IMPORTS_DIR / existing["id"] / "src").is_dir()):
+        shutil.rmtree(staging_root, ignore_errors=True)
+        return JSONResponse(_public(existing), status_code=200)
+
+    import_id = existing["id"] if existing else f"imp_{secrets.token_hex(6)}"
+    if result.status == "ready":
+        target = IMPORTS_DIR / import_id
+        shutil.rmtree(target, ignore_errors=True)
+        staging_root.rename(target)
+    else:
+        shutil.rmtree(staging_root, ignore_errors=True)
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO imports (id, project, owner, repo, sha, status, reason, file_count, size_bytes, "
+            "github_login, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (import_id, f"{LOCAL_OWNER}/{name}", LOCAL_OWNER, name, content_sha, result.status, result.reason,
+             result.file_count, result.size_bytes, "operator", db.utc_now()),
+        )
+        row = conn.execute("SELECT * FROM imports WHERE id=?", (import_id,)).fetchone()
+    return _public(row)

@@ -9,6 +9,7 @@ import { MetricCard } from "../components/MetricCard";
 import { ReportComparison } from "../components/ReportComparison";
 import { StatusBadge } from "../components/StatusBadge";
 import { EventTimeline } from "../components/EventTimeline";
+import { EvidencePanel } from "../components/EvidencePanel";
 import { useOperatorToken } from "../hooks/useOperatorToken";
 import { usePolling } from "../hooks/usePolling";
 
@@ -163,6 +164,11 @@ export function LiveExperiment() {
               <span className="font-mono text-emerald-300" title={experiment.commit_sha}>
                 {experiment.commit_sha.slice(0, 7)}
               </span>
+              {experiment.project.startsWith("local/") ? (
+                <span className="ml-2 rounded-md bg-amber-400/15 px-2 py-0.5 text-xs text-amber-200">
+                  uncommitted local code
+                </span>
+              ) : null}
             </p>
           ) : null}
         </div>
@@ -308,6 +314,10 @@ export function LiveExperiment() {
           <h2 className="text-sm font-semibold text-slate-200">Report</h2>
           <ReportComparison report={report} />
         </section>
+      ) : null}
+
+      {experiment.plan && experiment.evidence ? (
+        <EvidencePanel experiment={{ ...experiment, plan: experiment.plan, evidence: experiment.evidence }} token={token} />
       ) : null}
 
       <section className="rounded-xl border border-line bg-panel p-5">

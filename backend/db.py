@@ -126,7 +126,7 @@ def init_db() -> None:
         if "request_hash" not in columns:
             conn.execute("ALTER TABLE idempotency_keys ADD COLUMN request_hash TEXT")
         experiment_columns = {row["name"] for row in conn.execute("PRAGMA table_info(experiments)")}
-        for column in ("import_id", "project", "commit_sha", "github_login"):
+        for column in ("import_id", "project", "commit_sha", "github_login", "plan"):
             if column not in experiment_columns:
                 conn.execute(f"ALTER TABLE experiments ADD COLUMN {column} TEXT")
         ensure_single_active_index(conn)
@@ -176,6 +176,8 @@ def row_to_dict(row: sqlite3.Row | None) -> dict | None:
     d = dict(row)
     if "fault_params" in d and isinstance(d["fault_params"], str):
         d["fault_params"] = json.loads(d["fault_params"])
+    if isinstance(d.get("plan"), str):
+        d["plan"] = json.loads(d["plan"])
     return d
 
 
