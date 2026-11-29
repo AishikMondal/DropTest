@@ -4,7 +4,7 @@ This file is for humans and coding agents working in this repository.
 
 ## Current scope
 
-Phase 4 complete (backend integrity gate, React dashboard, Docker/Nginx same-origin integration, real browser E2E). Phase 5/further work not started without explicit approval. Keep Phase 1–4 behavior stable.
+V1 Phase 5 is complete in the original report; preserve it. V2 final integration reconciles GitHub main `99dfe6658de0c389e10435930ab3835cc870c2e2` with the supplied local working tree. It includes GitHub App selection, pinned imports, reviewed source execution, optional Groq planning, deterministic evidence, two comparison paths, local CLI, visual pipeline and runner cgroup telemetry. The runtime contract is narrow FastAPI/HTTP, not arbitrary repository execution. Build/test scripts are not executed; do not claim otherwise. See `docs/FINAL-HANDOFF.md` for actual verification and remaining gates.
 
 ## Repository map
 
@@ -12,6 +12,8 @@ Phase 4 complete (backend integrity gate, React dashboard, Docker/Nginx same-ori
 - `backend/` — FastAPI public API on `127.0.0.1:8000`
 - `fault-engine/` — internal HTTPX pass-through gateway on `8080`
 - `sample-app/` — Checkout, Payment and Inventory services
+- `runner/` — constrained runner for consented imported FastAPI fixtures
+- `fixtures/` — reviewed two-commit resilience demo
 - `config/services.json` — fixed allowlist used by backend and gateway
 - `contracts/` — agreed API, gateway boundary and database schema
 - `tests/integration/` — cross-container tests
@@ -19,13 +21,13 @@ Phase 4 complete (backend integrity gate, React dashboard, Docker/Nginx same-ori
 
 ## Rules
 
-1. Write a failing test before implementing new behaviour; keep tests in `tests/integration/`.
+1. Write a failing test before implementing new behaviour; keep cross-container tests in `tests/integration/` and local pure tests in `tests/unit/`.
 2. Smallest change that fully solves the task. Minimal dependencies. Clear module boundaries.
 3. Python `3.12` inside Docker. Pin direct dependencies in each `requirements.txt`.
 4. Bounded HTTP timeouts on every outgoing call. Checkout dependency timeout is `4000` ms.
-5. Keep the safety rules in `README.md`; never accept arbitrary target URLs.
-6. Operator token (`X-Operator-Token`) and gateway control token (`X-Gateway-Control-Token`) are separate secrets. Never commit them.
-7. No privileged containers, Docker socket mounts, cloud services, ML or external datasets.
+5. Keep the safety rules in `README.md`; never accept arbitrary target URLs or execute imported code on the host.
+6. Operator, gateway control and runner control tokens are three separate secrets. Never commit them.
+7. No privileged containers, Docker socket mounts, public multi-tenant execution or unapproved external requests. Groq planning is optional and consented; do not transmit raw repository source.
 8. Never claim tests passed unless they were actually executed in this workspace.
 9. Do not commit or push without explicit user approval.
 

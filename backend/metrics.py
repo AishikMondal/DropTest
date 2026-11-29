@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from statistics import median
+from datetime import datetime
+from statistics import fmean, median
 
 
 def percentile(values: list[float], p: float) -> float | None:
@@ -16,18 +17,28 @@ def percentile(values: list[float], p: float) -> float | None:
 
 
 def summarize_latencies(latencies_ms: list[float]) -> dict:
+    sample_count = len(latencies_ms)
+    p99_available = sample_count >= 100
     if not latencies_ms:
         return {
             "request_count": 0,
             "median_latency_ms": None,
             "p95_latency_ms": None,
+            "average_latency_ms": None,
+            "p99_latency_ms": None,
+            "p99_sample_count": 0,
+            "p99_insufficient_data": True,
             "insufficient_data": True,
         }
     return {
-        "request_count": len(latencies_ms),
+        "request_count": sample_count,
         "median_latency_ms": round(float(median(latencies_ms)), 2),
         "p95_latency_ms": round(float(percentile(latencies_ms, 95)), 2),
-        "insufficient_data": len(latencies_ms) < 5,
+        "average_latency_ms": round(float(fmean(latencies_ms)), 2),
+        "p99_latency_ms": round(float(percentile(latencies_ms, 99)), 2) if p99_available else None,
+        "p99_sample_count": sample_count,
+        "p99_insufficient_data": not p99_available,
+        "insufficient_data": sample_count < 5,
     }
 
 
@@ -52,7 +63,7 @@ def compute_report(observations: list[dict]) -> dict:
         errors = [o for o in outcomes if o != 1.0]
         timeout_count = len(timeouts)
         request_count = len(outcomes) if outcomes else len(latencies)
-        error_rate = round(len(errors) / request_count, 4) if request_count else None
+        error_rate = round(len(errors) / len(outcomes), 4) if outcomes else None
         stats = summarize_latencies(latencies)
         stats.update({
             "error_count": len(errors),
@@ -60,7 +71,14 @@ def compute_report(observations: list[dict]) -> dict:
             "timeout_count": timeout_count,
             "request_count": request_count,
         })
-        if request_count == 0:
+        request_times = [
+            datetime.fromisoformat(row["recorded_at"].replace("Z", "+00:00"))
+            for row in rows
+            if row.get("metric_name") == "checkout_outcome"
+        ]
+        elapsed = (max(request_times) - min(request_times)).total_seconds() if len(request_times) > 1 else 0
+        stats["throughput_rps"] = round((len(request_times) - 1) / elapsed, 3) if elapsed > 0 else None
+        if request_count == 0 or len(outcomes) != len(latencies):
             stats["insufficient_data"] = True
         return stats
 
@@ -69,7 +87,7 @@ def compute_report(observations: list[dict]) -> dict:
     after = phase_full("after")
 
     degradation = None
-    if before.get("median_latency_ms") and during.get("median_latency_ms"):
+    if before.get("median_latency_ms") is not None and during.get("median_latency_ms") is not None:
         degradation = round(during["median_latency_ms"] - before["median_latency_ms"], 2)
 
     # recovery time: first time in after phase where 3 consecutive successes met criterion
@@ -98,7 +116,6 @@ def compute_report(observations: list[dict]) -> dict:
                     # recovery time relative to first after observation
                     if after_lat:
                         try:
-                            from datetime import datetime
                             t0 = datetime.fromisoformat(after_lat[0]["recorded_at"].replace("Z", "+00:00"))
                             t1 = datetime.fromisoformat(o["recorded_at"].replace("Z", "+00:00"))
                             recovery_time_s = round((t1 - t0).total_seconds(), 2)

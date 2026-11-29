@@ -20,6 +20,11 @@ export interface PhaseStats {
   request_count: number;
   median_latency_ms: number | null;
   p95_latency_ms: number | null;
+  average_latency_ms?: number | null;
+  p99_latency_ms?: number | null;
+  p99_sample_count?: number;
+  p99_insufficient_data?: boolean;
+  throughput_rps?: number | null;
   error_count?: number;
   error_rate: number | null;
   timeout_count: number;
@@ -63,6 +68,13 @@ export interface Experiment {
   import_id?: string | null;
   project?: string | null;
   commit_sha?: string | null;
+  source_type?: "github" | "reviewed_demo" | "local" | null;
+  revision?: string | null;
+  revision_kind?: "commit" | "source_tree" | null;
+  imported_at?: string | null;
+  workload_id?: string | null;
+  assertion_id?: string | null;
+  runtime_config?: Record<string, string | number | boolean> | null;
   github_login?: string | null;
   plan?: ApprovedPlan | null;
   evidence?: EvidenceCard | null;
@@ -131,6 +143,15 @@ export interface ResolvedCommit {
   sha: string;
   message: string;
   committed_at: string | null;
+  author: { name: string | null; login: string | null };
+  checks_available: boolean;
+  checks: CommitCheck[];
+}
+
+export interface CommitCheck {
+  name: string;
+  status: string;
+  conclusion: string | null;
 }
 
 export interface GithubImport {
@@ -144,6 +165,34 @@ export interface GithubImport {
   file_count: number;
   size_bytes: number;
   created_at: string;
+  source_type?: "github" | "reviewed_demo" | "local";
+  revision?: string | null;
+  revision_kind?: "commit" | "source_tree";
+}
+
+export interface ComparisonRun {
+  experiment_id: string;
+  revision: string | null;
+  revision_kind: string;
+  commit_sha: string;
+  report: ExperimentReport;
+}
+
+export interface ComparisonReport {
+  id: string;
+  project: string;
+  fingerprint: string;
+  configuration: Record<string, unknown>;
+  classification: "Improved" | "Regressed" | "Unchanged" | "Insufficient data";
+  baseline: ComparisonRun;
+  candidate: ComparisonRun;
+  analysis: {
+    label: "Rule-based analysis";
+    facts: { kind: string; metric: string; baseline: unknown; candidate: unknown; [key: string]: unknown }[];
+    suspected_causes: { kind: string; metric: string; text: string }[];
+    recommendations: { kind: string; text: string; evidence_metric: string }[];
+  };
+  created_at: string;
 }
 
 // V2 advisor (contracts/api.md): discovery, plan suggestions, evidence and comparison.
@@ -151,6 +200,8 @@ export interface Discovery {
   framework: string | null;
   endpoints: { method: string; path: string }[];
   dependencies: string[];
+  observed_dependency_names?: string[];
+  runtime_files?: string[];
   timeouts: "none" | "set" | "unknown";
   contract_ok: boolean;
   contract_problems: string[];

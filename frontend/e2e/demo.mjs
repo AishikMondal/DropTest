@@ -34,9 +34,9 @@ page.on("pageerror", (err) => pageErrors.push(String(err)));
 
 try {
   await page.goto(`${base}/sandbox`, { waitUntil: "networkidle" });
-  await page.getByText("ChaosPilot").first().waitFor();
+  await page.getByText("DropTest").first().waitFor();
   await page.waitForTimeout(1500); // let health cards settle
-  await page.screenshot({ path: join(shots, "overview.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-demo-overview.png"), fullPage: true });
 
   await page.getByRole("button", { name: /Set operator token|Enter operator token/ }).first().click();
   await page.getByPlaceholder("X-Operator-Token value").fill(operatorToken);
@@ -49,7 +49,7 @@ try {
   const numbers = page.locator('input[type="number"]');
   await numbers.nth(0).fill("1500"); // latency ms
   await numbers.nth(1).fill("20");   // duration seconds
-  await page.screenshot({ path: join(shots, "configuration.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-demo-configuration.png"), fullPage: true });
   await page.getByRole("button", { name: "Start experiment" }).click();
 
   await page.waitForURL(/\/experiments\/exp_/);
@@ -57,20 +57,20 @@ try {
   // wait until fault is active and chart has data
   await page.getByText(/Fault ends in \d+s/).first().waitFor({ timeout: 120000 });
   await page.waitForTimeout(5000);
-  await page.screenshot({ path: join(shots, "live-experiment.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-demo-live-experiment.png"), fullPage: true });
 
   // allow automatic fault expiration and recovery
   await page.getByText("recovery observed", { exact: false }).first().waitFor({ timeout: 180000 });
   await page.getByText("completed", { exact: false }).first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(1500);
-  await page.screenshot({ path: join(shots, "completed-report.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-demo-completed-report.png"), fullPage: true });
 
   // open persisted report from history
   await page.getByRole("link", { name: "History", exact: true }).first().click();
   await page.getByRole("cell", { name }).first().click();
   await page.getByText("Median latency").waitFor({ timeout: 30000 });
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: join(shots, "history.png"), fullPage: true });
+  await page.screenshot({ path: join(shots, "drop-test-demo-history.png"), fullPage: true });
 
   // basic sanity: report shows degradation and recovery
   const body = await page.content();

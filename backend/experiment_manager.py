@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ import runner_client
 from metrics import compute_report
 
 CHECKOUT_PROBE_URL = "http://checkout:8000/api/v1/transactions"
+IMPORTED_BASELINE_DURATION_S = 35
 
 FAULT_TYPES = {"LATENCY", "TIMEOUT", "UNAVAILABLE"}
 TARGETS = {"payment", "inventory"}
@@ -38,6 +40,9 @@ class ActiveRun:
     gateway_lost: bool = False
     duration_seconds: int = 0
     probe_url: str = CHECKOUT_PROBE_URL
+    gateway_fault_expires_at: float | None = None
+    import_id: str | None = None
+    previous_telemetry: dict | None = None
 
 
 class ExperimentManager:
@@ -119,6 +124,14 @@ class ExperimentManager:
         clean = {
             "name": name, "target_service": target, "fault_type": fault_type,
             "fault_params": params, "duration_seconds": duration,
+            "workload_id": "fastapi-transaction-v1" if payload.get("import_id") else "sample-checkout-transaction-v1",
+            "assertion_id": "http-200-and-status-completed-v1",
+            "runtime_config": {
+                "runner_runtime": os.getenv("RUNNER_RUNTIME", "runc"),
+                "runner_memory_mb": 768,
+                "runner_cpu_cores": 1.0,
+                "runner_network": "sandbox",
+            } if payload.get("import_id") else {"runtime": "compose-v1"},
         }
         import_id = payload.get("import_id")
         if import_id is not None:
@@ -131,6 +144,16 @@ class ExperimentManager:
             clean.update({
                 "import_id": found["id"], "project": found["project"], "commit_sha": found["sha"],
                 "github_login": str(payload.get("github_login") or ""),
+                "source_type": found["source_type"], "revision": found["revision"],
+                "revision_kind": found["revision_kind"],
+                "workload_id": "fastapi-transaction-v1",
+                "assertion_id": "http-200-and-status-completed-v1",
+                "runtime_config": {
+                    "runner_runtime": os.getenv("RUNNER_RUNTIME", "runc"),
+                    "runner_memory_mb": 768,
+                    "runner_cpu_cores": 1.0,
+                    "runner_network": "sandbox",
+                },
             })
             if payload.get("plan"):
                 clean["plan"] = payload["plan"]
@@ -162,12 +185,14 @@ class ExperimentManager:
                     conn.execute(
                         """INSERT INTO experiments
                            (id,name,target_service,fault_type,fault_params,status,created_at,started_at,ended_at,
-                            gateway_fault_id,import_id,project,commit_sha,github_login,plan)
-                           VALUES (?,?,?,?,?,?,?,NULL,NULL,NULL,?,?,?,?,?)""",
+                            gateway_fault_id,import_id,project,commit_sha,github_login,duration_seconds,workload_id,
+                            assertion_id,runtime_config,plan)
+                           VALUES (?,?,?,?,?,?,?,NULL,NULL,NULL,?,?,?,?,?,?,?,?,?)""",
                         (exp_id, clean["name"], clean["target_service"], clean["fault_type"],
                          json.dumps(clean["fault_params"]), "pending", now,
                          clean.get("import_id"), clean.get("project"), clean.get("commit_sha"),
-                         clean.get("github_login"),
+                         clean.get("github_login"), clean["duration_seconds"], clean["workload_id"],
+                         clean["assertion_id"], json.dumps(clean["runtime_config"], sort_keys=True),
                          json.dumps(clean["plan"]) if clean.get("plan") else None),
                     )
                     db.insert_event(conn, exp_id, "created", "experiment reserved")
@@ -182,7 +207,7 @@ class ExperimentManager:
                     raise ConflictError("another experiment is already active") from None
                 raise
 
-            run = ActiveRun(experiment_id=exp_id, phase="STARTING", duration_seconds=clean["duration_seconds"])
+            run = ActiveRun(experiment_id=exp_id, phase="STARTING", duration_seconds=clean["duration_seconds"], import_id=clean.get("import_id"))
             self._active = run
             run.task = asyncio.create_task(self._run_experiment(exp_id, clean))
             return self.get_experiment(exp_id)
@@ -225,6 +250,13 @@ class ExperimentManager:
         if not exp:
             return None
         exp["events"] = db.get_events(experiment_id)
+        if exp.get("import_id"):
+            imported = imports.get_import(exp["import_id"])
+            if imported:
+                exp["source_type"] = imported["source_type"]
+                exp["revision"] = imported["revision"]
+                exp["revision_kind"] = imported["revision_kind"]
+                exp["imported_at"] = imported["created_at"]
         report = self._compute_report_safe(experiment_id)
         exp["report"] = report
         # V2: an evidence card once a run with an approved plan has finished.
@@ -245,7 +277,19 @@ class ExperimentManager:
             return None
 
     def list_experiments(self, limit: int = 50, offset: int = 0, github_login: str | None = None) -> list[dict]:
-        return db.list_experiments(limit=limit, offset=offset, github_login=github_login)
+        experiments = db.list_experiments(limit=limit, offset=offset, github_login=github_login)
+        for experiment in experiments:
+            if not experiment.get("import_id"):
+                continue
+            imported = imports.get_import(experiment["import_id"])
+            if imported:
+                experiment.update({
+                    "source_type": imported["source_type"],
+                    "revision": imported["revision"],
+                    "revision_kind": imported["revision_kind"],
+                    "imported_at": imported["created_at"],
+                })
+        return experiments
 
     def get_observations(self, experiment_id: str, phase: str | None = None) -> list[dict]:
         return db.get_observations(experiment_id, phase=phase)
@@ -307,8 +351,9 @@ class ExperimentManager:
         # BASELINE
         run.phase = "BASELINE"
         self._set_status(experiment_id, "running", started=True)
-        self._event(experiment_id, "baseline_started", "collecting 20s baseline")
-        baseline_ok = await self._collect_phase(experiment_id, "before", 20, run)
+        baseline_duration = IMPORTED_BASELINE_DURATION_S if clean.get("import_id") else 20
+        self._event(experiment_id, "baseline_started", f"collecting {baseline_duration}s baseline")
+        baseline_ok = await self._collect_phase(experiment_id, "before", baseline_duration, run)
         if run.stop_requested:
             cleanup_ok = await self._cleanup_gateway(experiment_id)
             await self._finalize(experiment_id, "stopped", "stopped during baseline", cleanup_ok=cleanup_ok)
@@ -342,6 +387,8 @@ class ExperimentManager:
             cleanup_ok = await self._cleanup_gateway(experiment_id)
             await self._finalize(experiment_id, "failed", "fault activation failed", cleanup_ok=cleanup_ok)
             return cleanup_ok
+
+        run.gateway_fault_expires_at = time.monotonic() + clean["duration_seconds"]
 
         self._event(experiment_id, "fault_activated", "fault active")
         await self._collect_phase(experiment_id, "during", clean["duration_seconds"], run)
@@ -393,9 +440,13 @@ class ExperimentManager:
                         if insp.status_code == 200:
                             fault = insp.json().get("active_fault")
                             if not fault or fault.get("experiment_id") != experiment_id:
-                                run.gateway_lost = True
-                                self._event(experiment_id, "gateway_fault_missing", "active fault missing during experiment")
-                                break
+                                expiry = run.gateway_fault_expires_at
+                                expected_expiry = expiry is not None and time.monotonic() >= expiry - 1.0
+                                if fault or not expected_expiry:
+                                    run.gateway_lost = True
+                                    self._event(experiment_id, "gateway_fault_missing", "active fault missing before its expected lease expiry")
+                                    break
+                                self._event(experiment_id, "fault_expiry_observed", "gateway-owned fault lease expired near the end of the run window")
                     except Exception:
                         pass
                 await asyncio.sleep(max(0.0, 1.0 - (time.monotonic() - probe_started)))
@@ -447,7 +498,16 @@ class ExperimentManager:
             http_status = 0
             outcome = 0.0
 
+        resources = {}
+        run = self._active
+        if run and run.experiment_id == experiment_id and run.import_id:
+            sample = await runner_client.telemetry(run.import_id)
+            if sample is not None:
+                resources = runner_client.telemetry_values(run.previous_telemetry, sample)
+                run.previous_telemetry = sample
         with db.connect() as conn:
+            for metric, value in resources.items():
+                db.insert_observation(conn, experiment_id, phase, "runner", metric, value, utc_now())
             db.insert_observation(conn, experiment_id, phase, "checkout", "checkout_latency_ms", latency_ms, recorded_at)
             db.insert_observation(conn, experiment_id, phase, "checkout", "checkout_outcome", outcome, recorded_at)
             db.insert_observation(conn, experiment_id, phase, "checkout", "checkout_http_status", float(http_status), recorded_at)

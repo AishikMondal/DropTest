@@ -44,12 +44,12 @@ export function Workspace() {
   return (
     <div className="min-h-screen bg-ink text-slate-200">
       <header className="mx-auto flex max-w-[1240px] items-center justify-between gap-4 px-4 py-5 sm:px-6 lg:px-10">
-        <Link to="/" className="group flex items-center gap-3 rounded-lg" aria-label="ChaosPilot home">
+        <Link to="/" className="group flex items-center gap-3 rounded-lg" aria-label="DropTest home">
           <span className="rounded-lg bg-violet-600 p-2 text-white transition group-hover:bg-violet-500">
             <Radar size={18} />
           </span>
           <span>
-            <span className="block text-[15px] font-semibold tracking-[-0.01em] text-slate-50">ChaosPilot</span>
+            <span className="block text-[15px] font-semibold tracking-[-0.01em] text-slate-50">DropTest</span>
             <span className="block text-xs text-slate-400">Workspace</span>
           </span>
         </Link>
@@ -126,7 +126,7 @@ function SignIn() {
     <section className="max-w-2xl rounded-2xl bg-panel p-7">
       <h1 className="text-[32px] font-semibold leading-tight tracking-[-0.03em] text-slate-50">Pick a repository to test</h1>
       <p className="mt-3 max-w-[52ch] text-[15px] text-slate-300">
-        Sign in with GitHub to see the repositories you have shared with the ChaosPilot app. Access is read-only, and
+        Sign in with GitHub to see the repositories you have shared with the DropTest app. Access is read-only, and
         your GitHub token never reaches this browser.
       </p>
       <a
@@ -308,7 +308,7 @@ function Picker({ installUrl, onSessionLost }: { installUrl: string | null; onSe
           <div className="flex h-full min-h-[280px] flex-col justify-center">
             <p className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-slate-100">Choose a repository</p>
             <p className="mt-2 max-w-[48ch] text-sm text-slate-400">
-              Pick a branch and ChaosPilot pins it to an exact commit, so a later rerun tests exactly the same code.
+              Pick a branch and DropTest pins it to an exact commit, so a later rerun tests exactly the same code.
             </p>
           </div>
         ) : (
@@ -359,9 +359,43 @@ function Picker({ installUrl, onSessionLost }: { installUrl: string | null; onSe
                     <span className="text-[15px] text-slate-100">{commit.message}</span>
                   </p>
                   <p className="mt-2 break-all font-mono text-xs text-slate-500">{commit.sha}</p>
+                  <p className="mt-2 text-sm text-slate-300">
+                    By {commit.author.name ?? "Unknown author"}
+                    {commit.author.login ? <span className="ml-1 text-slate-500">@{commit.author.login}</span> : null}
+                  </p>
                   {commit.committed_at ? (
                     <p className="mt-1 text-xs text-slate-400">Committed {formatDateTime(commit.committed_at)}</p>
                   ) : null}
+                  <div className="mt-5 border-t border-white/[0.07] pt-4" aria-label="Commit checks">
+                    <p className="text-xs font-semibold uppercase text-slate-400">GitHub checks</p>
+                    {!commit.checks_available ? (
+                      <p className="mt-2 text-sm text-slate-500">
+                        Check results are unavailable with the current GitHub permissions.
+                      </p>
+                    ) : commit.checks.length === 0 ? (
+                      <p className="mt-2 text-sm text-slate-500">No check runs are reported for this commit.</p>
+                    ) : (
+                      <ul className="mt-2 space-y-2">
+                        {commit.checks.map((check, index) => {
+                          const result = check.conclusion ?? check.status;
+                          const tone =
+                            check.conclusion === "success"
+                              ? "text-emerald-300"
+                              : check.conclusion && !["neutral", "skipped"].includes(check.conclusion)
+                                ? "text-red-300"
+                                : check.status === "in_progress"
+                                  ? "text-amber-300"
+                                  : "text-slate-400";
+                          return (
+                            <li key={`${check.name}-${index}`} className="flex items-center justify-between gap-4 text-sm">
+                              <span className="min-w-0 truncate text-slate-300">{check.name}</span>
+                              <span className={`shrink-0 capitalize ${tone}`}>{result.replaceAll("_", " ")}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -512,7 +546,7 @@ function ImportRun({
                 className="mt-0.5 h-4 w-4 accent-violet-500"
               />
               <span>
-                I can push to {repo.full_name}, and ChaosPilot may run the code in {repo.full_name} in its sandbox.
+                I can push to {repo.full_name}, and DropTest may run the code in {repo.full_name} in its sandbox.
                 <span className="mt-1 block text-xs text-amber-100/70">Asked once per repository.</span>
               </span>
             </label>
@@ -641,9 +675,11 @@ function Advice({
             <dd className="text-slate-100">{discovery.framework ?? "Not found"}</dd>
           </div>
           <div className="flex justify-between gap-3">
-            <dt className="text-slate-400">Dependencies</dt>
+            <dt className="text-slate-400">Eligible dependencies</dt>
             <dd className="text-slate-100">{discovery.dependencies.length ? discovery.dependencies.join(", ") : "Not found"}</dd>
           </div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-400">Dependency hints</dt><dd className="text-right text-slate-100">{discovery.observed_dependency_names?.join(", ") || "None detected"}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-400">Runtime manifests</dt><dd className="text-right text-slate-100">{discovery.runtime_files?.join(", ") || "None detected"}</dd></div>
           <div className="flex justify-between gap-3">
             <dt className="text-slate-400">Routes</dt>
             <dd className="text-right text-slate-100">

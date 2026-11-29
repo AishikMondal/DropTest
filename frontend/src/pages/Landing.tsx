@@ -1,6 +1,6 @@
 import { ArrowRight, Github, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { AuthMe } from "../api/types";
 import { GithubNotice } from "../components/GithubNotice";
@@ -191,12 +191,6 @@ function useSandboxStatus(): SandboxState {
 
 /* ---------- Page ---------- */
 
-const HERO_SHOTS = [
-  { src: "/shots/live-experiment.png", alt: "ChaosPilot live experiment: latency fault on payment, fault ends in 15 seconds" },
-  { src: "/shots/completed-report.png", alt: "ChaosPilot completed report: baseline, fault and recovery latency with recovery in 2.23 seconds" },
-  { src: "/shots/stopped.png", alt: "ChaosPilot stopped experiment with its event timeline" },
-];
-
 const LOGIN_URL = "/api/v1/auth/github/login";
 
 /** Whether GitHub sign-in works on this server, and whether the visitor is already signed in. */
@@ -245,16 +239,9 @@ function SignInAction({ me, onUnavailable }: { me: AuthMe | null; onUnavailable:
 
 export function Landing() {
   const me = useAuth();
-  const navigate = useNavigate();
-  const [notice, setNotice] = useState<{ open: boolean; repo?: string }>({ open: false });
-  const openNotice = (repo?: string) => setNotice({ open: true, repo });
-  const closeNotice = useCallback(() => setNotice({ open: false }), []);
-
-  const continueWithGithub = (repo: string) => {
-    if (me?.authenticated) navigate("/workspace");
-    else if (me?.configured) window.location.assign(LOGIN_URL);
-    else openNotice(repo);
-  };
+  const [notice, setNotice] = useState(false);
+  const openNotice = () => setNotice(true);
+  const closeNotice = useCallback(() => setNotice(false), []);
 
   return (
     <div className="lp">
@@ -264,26 +251,19 @@ export function Landing() {
       <Phases />
       <Safety />
       <Questions />
-      <Closing onContinue={continueWithGithub} />
+      <Closing action={<SignInAction me={me} onUnavailable={() => openNotice()} />} />
       <Footer />
-      <GithubNotice open={notice.open} repository={notice.repo} onClose={closeNotice} />
+      <GithubNotice open={notice} onClose={closeNotice} />
     </div>
   );
 }
 
 function Hero({ action }: { action: ReactNode }) {
   const status = useSandboxStatus();
-  const [shot, setShot] = useState(0);
+  const [fault, setFault] = useState<FaultKey>("latency");
+  const captured = FAULTS[fault];
+  const peak = Math.max(captured.before, captured.during, captured.after);
 
-  useEffect(() => {
-    const reduce =
-      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) setShot((current) => (current + 1) % HERO_SHOTS.length);
-    }, 5600);
-    return () => window.clearInterval(timer);
-  }, []);
 
   return (
     <header className="lp-hero">
@@ -295,20 +275,23 @@ function Hero({ action }: { action: ReactNode }) {
         </div>
 
         <div className="lp-hero-body">
-          <p className="lp-wordmark">ChaosPilot</p>
+          <p className="lp-wordmark">DropTest</p>
           <h1 className="lp-hero-title">
-            Will your code
+            Your code works.
             <br />
-            survive failure?
+            Will it survive failure?
           </h1>
           <p className="lp-hero-text">
-            Green tests prove the happy path. ChaosPilot breaks one dependency on purpose and measures what checkout
-            really does.
+            Green tests prove the happy path. Test real dependency failures, measure their impact, and compare the resilience of two revisions.
           </p>
           <div className="lp-hero-actions">
             {action}
             <Link to="/sandbox" className="lp-button lp-button-quiet lp-button-large">
               Open the local sandbox
+              <ArrowRight size={18} aria-hidden="true" />
+            </Link>
+            <Link to="/demo" className="lp-button lp-button-quiet lp-button-large">
+              Try reviewed demo
               <ArrowRight size={18} aria-hidden="true" />
             </Link>
           </div>
@@ -322,19 +305,26 @@ function Hero({ action }: { action: ReactNode }) {
         </nav>
       </div>
 
-      <div className="lp-hero-media">
-        {HERO_SHOTS.map((item, index) => (
-          <img
-            key={item.src}
-            src={item.src}
-            alt={index === shot ? item.alt : ""}
-            aria-hidden={index === shot ? undefined : true}
-            width={1440}
-            height={1794}
-            className={index === shot ? "is-shown" : ""}
-          />
-        ))}
-        <p className="lp-media-note">Real screens from a local run</p>
+      <div className="lp-hero-media dt-hero-visual">
+        <div className="dt-hero-grid" aria-hidden="true" />
+        <div className="dt-hero-console">
+          <div className="dt-console-top"><span><i /> DROPTEST / EVIDENCE LAB</span><span>RECORDED RUN</span></div>
+          <div className="dt-console-body">
+            <p className="dt-console-overline">CONTROLLED FAILURE / V1 BENCHMARK</p>
+            <h2>See the failure.<br/>Measure the recovery.</h2>
+            <div className="dt-fault-tabs" aria-label="Recorded benchmark scenario">
+              {FAULT_ORDER.map(key => <button key={key} aria-pressed={fault===key} onClick={()=>setFault(key)}>{FAULTS[key].name}</button>)}
+            </div>
+            <div className="dt-hero-path" aria-label="Recorded experiment architecture"><span>Workload<small>HTTP request</small></span><ArrowRight size={14}/><span className="dt-gateway-node">Gateway<small>{captured.name}</small></span><ArrowRight size={14}/><span>Dependency<small>Payment</small></span></div>
+            <div className="dt-console-section"><span>Median latency</span><span>{captured.setup}</span></div>
+            <div className="dt-benchmark-chart" aria-label="Measured median latency by phase">
+              {([{label:"Baseline",value:captured.before,color:"#64748b"},{label:"Fault",value:captured.during,color:captured.tone},{label:"Recovery",value:captured.after,color:"#34d399"}]).map(item=><div key={item.label} className="dt-benchmark-row"><span>{item.label}</span><div className="dt-benchmark-track"><div style={{width:`${item.value/peak*100}%`,background:item.color}}/></div><b>{item.value.toFixed(1)} ms</b></div>)}
+            </div>
+            <div className="dt-hero-kpis"><div><small>During-fault errors</small><strong style={{color:captured.errorRate?"var(--failure)":"var(--healthy)"}}>{captured.errorRate}%</strong><span>{captured.errors} probes failed</span></div><div><small>Recovery observed</small><strong>{captured.recovery}</strong><span>Recorded in V1</span></div></div>
+            <p className="dt-hero-insight"><b>Observed:</b> {captured.fact}</p>
+            <p className="dt-console-foot">Historical benchmark, not a live feed. Samples: {captured.samples} (baseline / fault / recovery).</p>
+          </div>
+        </div>
       </div>
     </header>
   );
@@ -509,8 +499,8 @@ function Phases() {
         ))}
       </div>
       <p className="lp-phases-next" data-reveal style={d(4)}>
-        With GitHub connected, the same three phases will run against your repository at a pinned commit, and again
-        on your fix, so the two results can be compared.
+        A pinned-commit runner is available for consented FastAPI apps that match the current transaction contract.
+        Generic project discovery and commit-to-commit comparison are not implemented yet.
       </p>
     </section>
   );
@@ -610,12 +600,12 @@ const QUESTIONS = [
   {
     tab: "Sign-in",
     q: "Does GitHub sign-in work today?",
-    a: "Yes, once a GitHub App is configured on the server. You can sign in, search the repositories you shared with the app and pin a branch to an exact commit. Running experiments on that commit comes next.",
+    a: "Once a GitHub App is configured, you can search repositories shared with the app, pin a branch to an exact commit and import it after confirming repository-level execution consent. Imported runs currently support a narrow FastAPI transaction contract.",
   },
   {
     tab: "Scope",
     q: "Can it break production?",
-    a: "No. It reaches only the three sample services listed in config/services.json, on a Docker network with no route out. There is no field to type a target URL.",
+    a: "The V1 sandbox targets only its fixed sample services. Imported apps run in a local constrained runner and can route only through the allowlisted gateway; the default runc runtime still shares the host kernel, so only run reviewed code.",
   },
   {
     tab: "Faults",
@@ -630,12 +620,12 @@ const QUESTIONS = [
   {
     tab: "Access",
     q: "Who can start an experiment?",
-    a: "Whoever holds the operator token from your .env file. The dashboard keeps it in memory only, so it is gone after a refresh.",
+    a: "V1 sandbox experiments require the operator token. Imported-commit runs require your GitHub session and consent for that repository; GitHub credentials never enter the runner.",
   },
   {
-    tab: "Next",
-    q: "What comes after sign-in?",
-    a: "Importing the pinned commit, approving a test plan and running it in an isolated runner. Then you rerun the same plan on your fix commit and compare the two.",
+    tab: "Limits",
+    q: "What is not supported yet?",
+    a: "Generic repository discovery, arbitrary service topologies, pipeline stages and equivalent-run commit comparison are still in development.",
   },
 ];
 
@@ -686,10 +676,8 @@ function Questions() {
   );
 }
 
-function Closing({ onContinue }: { onContinue: (repo: string) => void }) {
+function Closing({ action }: { action: ReactNode }) {
   const ref = useReveal<HTMLElement>();
-  const [repo, setRepo] = useState("your-team/checkout-api");
-  const [pin, setPin] = useState<"branch" | "commit">("commit");
   return (
     <section ref={ref} className="lp-section lp-closing">
       <div className="lp-closing-words">
@@ -704,47 +692,24 @@ function Closing({ onContinue }: { onContinue: (repo: string) => void }) {
         </p>
       </div>
 
-      <form
+      <div
         className="lp-import"
         data-ui
         data-reveal
         style={d(2)}
-        onSubmit={(event) => {
-          event.preventDefault();
-          onContinue(repo);
-        }}
       >
-        <p className="title">Import a repository</p>
-        <p className="sub">Only repositories you have authorised appear here.</p>
-        <label htmlFor="import-repo" className="label">
-          Repository
-        </label>
-        <input id="import-repo" value={repo} onChange={(event) => setRepo(event.target.value)} autoComplete="off" />
-        <span className="label">Pin to</span>
-        <div className="segmented" role="radiogroup" aria-label="Pin to">
-          {(["branch", "commit"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={pin === option}
-              className={pin === option ? "on" : ""}
-              onClick={() => setPin(option)}
-            >
-              {option === "branch" ? "Latest on branch" : "Exact commit"}
-            </button>
-          ))}
-        </div>
-        <button type="submit" className="go">
-          <Github size={18} aria-hidden="true" />
-          Continue with GitHub
-        </button>
-      </form>
+        <p className="title">Choose a repository</p>
+        <p className="sub">Sign in to browse authorized repositories and pin a real commit.</p>
+        {action}
+        <Link to="/demo" className="lp-button lp-button-quiet lp-button-large">
+          Run the reviewed local demo <ArrowRight size={17} aria-hidden="true" />
+        </Link>
+      </div>
     </section>
   );
 }
 
-const LETTERS = "ChaosPilot".split("");
+const LETTERS = "DropTest".split("");
 
 /** Sizes the wordmark so it spans the footer exactly, whatever face the visitor's system resolves. */
 function useFitWordmark() {
@@ -813,7 +778,7 @@ function Footer() {
         </nav>
       </div>
 
-      <div ref={wrap} className="lp-bigmark-crop" role="img" aria-label="ChaosPilot">
+      <div ref={wrap} className="lp-bigmark-crop" role="img" aria-label="DropTest">
         <p ref={word} className="lp-bigmark" aria-hidden="true">
           {LETTERS.map((letter, index) => (
             <span key={index} className="ch" style={d(index)}>
@@ -823,7 +788,7 @@ function Footer() {
         </p>
       </div>
 
-      <p className="lp-footer-legal">© 2026 ChaosPilot. Local sandbox, not production chaos.</p>
+      <p className="lp-footer-legal">© 2026 DropTest. Local sandbox, not production chaos.</p>
     </footer>
   );
 }

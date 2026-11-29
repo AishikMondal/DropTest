@@ -195,6 +195,8 @@ GitHub App user authorization. The browser holds only an opaque session cookie; 
 | `GET` | `/api/v1/github/repositories/{owner}/{repo}/branches` | session | Branch names, at most 100 |
 | `GET` | `/api/v1/github/repositories/{owner}/{repo}/commits/{branch}` | session | Resolves a branch to `{ "owner","repo","branch","sha","message","committed_at" }` |
 
+Commit resolution also returns `author: {name, login}`, `checks_available` and up to 100 `checks` (`name`, `status`, `conclusion`) for the resolved SHA. `checks_available: false` means GitHub did not permit reading check runs; an available empty list means no check runs were reported. The commit itself remains available if check-run access is unavailable. These fields are displayed as reported; they do not imply that a build or test succeeded unless a check conclusion says `success`.
+
 Cookies: `cp_session` and `cp_oauth_state` are `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when `COOKIE_SECURE=true`. The session lasts at most 8 hours, matching GitHub App user-token expiry; there is no refresh, so the user signs in again.
 
 Every repository request is made with the user's token, so GitHub enforces the user and installation intersection on each call; a repository the user can no longer reach returns `404`. `owner`, `repo` and `branch` are validated against GitHub name rules before any outgoing call. Outgoing GitHub calls use a 10 second timeout.

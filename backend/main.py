@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from experiment_manager import ConflictError, ExperimentManager, NotFoundError
 import github_auth
 from github_auth import router as github_router
+import comparisons
 import advisor
 import imports
 import operator_auth
@@ -48,6 +49,15 @@ class ExperimentCreateRequest(BaseModel):
     duration_seconds: int
     import_id: str | None = None
     plan: dict | None = None
+
+
+class DemoImportRequest(BaseModel):
+    revision: str
+
+
+class ComparisonCreateRequest(BaseModel):
+    baseline_experiment_id: str
+    candidate_experiment_id: str
 
 
 def _is_operator(x_operator_token: str | None) -> bool:
@@ -151,6 +161,34 @@ def operator_status():
     return {"authorized": True, "role": "operator", "api_prefix": "/api/v1"}
 
 
+@app.post("/api/v1/demo/imports", status_code=201, dependencies=[Depends(require_operator)])
+def create_demo_import(request: DemoImportRequest):
+    try:
+        return imports.create_reviewed_demo_import(request.revision)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from None
+
+
+@app.post("/api/v1/comparisons", status_code=201, dependencies=[Depends(require_operator)])
+def create_comparison(request: ComparisonCreateRequest):
+    try:
+        return comparisons.create_comparison(manager, request.baseline_experiment_id, request.candidate_experiment_id)
+    except ConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="experiment not found") from None
+
+
+@app.get("/api/v1/comparisons/{comparison_id}", dependencies=[Depends(require_operator)])
+def get_comparison(comparison_id: str):
+    result = comparisons.get_comparison(comparison_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="comparison not found")
+    return result
+
+
 @app.post("/api/v1/experiments", status_code=201)
 async def create_experiment(
     request: ExperimentCreateRequest,
@@ -185,14 +223,18 @@ async def create_experiment(
         if not _is_operator(x_operator_token):
             raise HTTPException(status_code=403, detail="local code runs only with the operator token")
     else:
-        # Imported code runs for the signed-in user who consented to run that repository.
-        session = github_auth._load_session(http_request)
-        if session is None:
-            raise HTTPException(status_code=401, detail="sign in with GitHub to run an imported commit")
         found = imports.get_import(str(payload["import_id"]))
-        if found and not imports.has_consent(session.user_id, found["owner"], found["repo"]):
-            raise HTTPException(status_code=403, detail=f"confirm that ChaosPilot may run {found['project']} first")
-        payload["github_login"] = session.login
+        if found and found["source_type"] == "reviewed_demo":
+            require_operator(x_operator_token)
+            payload["github_login"] = "local-demo"
+        else:
+            # Imported repository code runs for the signed-in user who consented to that repository.
+            session = github_auth._load_session(http_request)
+            if session is None:
+                raise HTTPException(status_code=401, detail="sign in with GitHub to run an imported commit")
+            if found and not imports.has_consent(session.user_id, found["owner"], found["repo"]):
+                raise HTTPException(status_code=403, detail=f"confirm that DropTest may run {found['project']} first")
+            payload["github_login"] = session.login
     try:
         exp = await manager.create_experiment(payload, idempotency_key=idempotency_key)
         return exp
@@ -236,6 +278,10 @@ def compare_experiments(before_id: str, after_id: str, reader: Reader = Depends(
         raise HTTPException(status_code=400, detail="both runs need an approved plan to compare")
     if (before.get("project") or "").lower() != (after.get("project") or "").lower():
         raise HTTPException(status_code=400, detail="both runs must be of the same repository")
+    if before_id == after_id or before.get("commit_sha") == after.get("commit_sha"):
+        raise HTTPException(status_code=409, detail="choose different completed source revisions")
+    if any(run.get("status") != "completed" or any(run.get(key) is None for key in comparisons.CONFIG_FIELDS) for run in (before, after)):
+        raise HTTPException(status_code=409, detail="both runs must be completed with recorded comparable configuration")
     return advisor.compare(before, after)
 
 

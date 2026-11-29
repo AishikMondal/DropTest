@@ -1,0 +1,60 @@
+{
+  "method": "Actual loopback HTTP services; no Docker or imported runner",
+  "report": {
+    "before": {
+      "request_count": 20,
+      "median_latency_ms": 28.32,
+      "p95_latency_ms": 66.05,
+      "average_latency_ms": 33.95,
+      "p99_latency_ms": null,
+      "p99_sample_count": 20,
+      "p99_insufficient_data": true,
+      "insufficient_data": false,
+      "error_count": 0,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "throughput_rps": 1.0
+    },
+    "during": {
+      "request_count": 10,
+      "median_latency_ms": 521.71,
+      "p95_latency_ms": 537.39,
+      "average_latency_ms": 523.75,
+      "p99_latency_ms": null,
+      "p99_sample_count": 10,
+      "p99_insufficient_data": true,
+      "insufficient_data": false,
+      "error_count": 0,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "throughput_rps": 1.0
+    },
+    "after": {
+      "request_count": 3,
+      "median_latency_ms": 26.22,
+      "p95_latency_ms": 35.91,
+      "average_latency_ms": 29.41,
+      "p99_latency_ms": null,
+      "p99_sample_count": 3,
+      "p99_insufficient_data": true,
+      "insufficient_data": true,
+      "error_count": 0,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "throughput_rps": 0.967
+    },
+    "latency_degradation_ms": 493.39,
+    "recovery_time_seconds": 2.07,
+    "recovery_observed": true,
+    "recovery_threshold_ms": 166.05
+  },
+  "fault_type": "LATENCY",
+  "fault_params": {
+    "latency_ms": 500
+  },
+  "duration_seconds": 10,
+  "status": "completed",
+  "gateway": {
+    "active_fault": null
+  }
+}

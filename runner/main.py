@@ -28,6 +28,7 @@ import time
 from pathlib import Path, PurePosixPath
 
 import httpx
+from telemetry import read_cgroup
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 
 PR_SET_DUMPABLE = 4
@@ -250,6 +251,13 @@ async def app_status():
     else:
         status = "exited"
     return {"status": status, "import_id": state.import_id, "log": _log_tail()}
+
+
+@app.get("/internal/telemetry", dependencies=[Depends(require_control)])
+async def telemetry():
+    if state.proc is None or state.proc.returncode is not None:
+        raise HTTPException(status_code=409, detail="no imported app running")
+    return {"import_id": state.import_id, **read_cgroup()}
 
 
 @app.delete("/internal/apps", dependencies=[Depends(require_control)])
