@@ -85,6 +85,9 @@ services:
       GATEWAY_CONTROL_TOKEN: ${GATEWAY_CONTROL_TOKEN:?Set GATEWAY_CONTROL_TOKEN in .env}
       # V2 GitHub App sign-in. Optional; blank values keep V1 behaviour.
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://127.0.0.1:3000}
+      # V2 advisor. Optional; without a key plans come from rules only.
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
@@ -127,8 +130,7 @@ services:
     runtime: ${RUNNER_RUNTIME:-runc}
     environment:
       RUNNER_CONTROL_TOKEN: ${RUNNER_CONTROL_TOKEN:?Set RUNNER_CONTROL_TOKEN in .env}
-    volumes:
-      - chaospilot-imports:/imports:ro
+    # No shared volume: the backend sends each run's code over the network, as on Altare.
     expose:
       - "9000"
       - "8100"

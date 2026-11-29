@@ -1,5 +1,7 @@
 import type {
   AuthMe,
+  Comparison,
+  PlanSuggestion,
   CreateExperimentPayload,
   Experiment,
   ExperimentList,
@@ -99,6 +101,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ owner, repo, sha, consent }),
     }),
+  importPlan: (importId: string, useAi: boolean) =>
+    request<PlanSuggestion>(
+      `/api/v1/imports/${encodeURIComponent(importId)}/plan${useAi ? "?use_ai=true" : ""}`,
+      null,
+    ),
+  compareExperiments: (token: string | null, beforeId: string, afterId: string) =>
+    request<Comparison>(
+      `/api/v1/experiments/${encodeURIComponent(beforeId)}/compare/${encodeURIComponent(afterId)}`,
+      token,
+    ),
   commit: (owner: string, repo: string, branch: string) =>
     request<ResolvedCommit>(
       `/api/v1/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${branch

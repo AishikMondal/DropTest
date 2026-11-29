@@ -1,9 +1,9 @@
-import { ArrowLeft, CheckCircle2, Download, ExternalLink, FlaskConical, Github, GitBranch, GitCommitHorizontal, Lock, LogOut, Radar, Search, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Sparkles, Download, ExternalLink, FlaskConical, Github, GitBranch, GitCommitHorizontal, Lock, LogOut, Radar, Search, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import { formatDateTime } from "../api/format";
-import type { AuthMe, FaultType, GithubImport, GithubRepository, ResolvedCommit, TargetService } from "../api/types";
+import type { AuthMe, FaultType, GithubImport, GithubRepository, PlanSuggestion, ResolvedCommit, TargetService } from "../api/types";
 
 const AUTH_ERRORS: Record<string, string> = {
   state: "Sign-in expired or was started elsewhere. Try again.",
@@ -400,6 +400,38 @@ function ImportRun({
   const [fault, setFault] = useState<FaultType>("TIMEOUT");
   const [duration, setDuration] = useState(15);
   const [starting, setStarting] = useState(false);
+  const [suggestion, setSuggestion] = useState<PlanSuggestion | null>(null);
+  const [useAi, setUseAi] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+
+  // Once the commit is importable, read it (statically) and suggest a plan. Advisory only.
+  useEffect(() => {
+    if (!imported || imported.status !== "ready") return;
+    let cancelled = false;
+    setPlanning(true);
+    setPlanError(null);
+    api
+      .importPlan(imported.id, useAi)
+      .then((result) => {
+        if (cancelled) return;
+        setSuggestion(result);
+        setTarget(result.plan.target_service);
+        setFault(result.plan.fault_type);
+        setDuration(result.plan.duration_seconds);
+      })
+      .catch((failure) => {
+        if (cancelled) return;
+        if (failure instanceof ApiError && failure.status === 401) onSessionLost();
+        else setPlanError("No plan suggestion this time. Choose the settings yourself.");
+      })
+      .finally(() => {
+        if (!cancelled) setPlanning(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [imported, useAi, onSessionLost]);
 
   const importCommit = async () => {
     setImporting(true);
@@ -432,6 +464,22 @@ function ImportRun({
           params: chosen.params,
           duration_seconds: duration,
           import_id: imported.id,
+          ...(suggestion
+            ? {
+                plan: {
+                  ...suggestion.plan,
+                  target_service: target,
+                  fault_type: fault,
+                  duration_seconds: duration,
+                  planner_source:
+                    target === suggestion.plan.target_service &&
+                    fault === suggestion.plan.fault_type &&
+                    duration === suggestion.plan.duration_seconds
+                      ? suggestion.plan.planner_source
+                      : `${suggestion.plan.planner_source}, edited`,
+                },
+              }
+            : {}),
         },
         crypto.randomUUID(),
       );
@@ -497,10 +545,19 @@ function ImportRun({
             {imported.file_count} files · {(imported.size_bytes / 1024).toFixed(1)} KB · import {imported.id}
           </p>
 
+          {planning && !suggestion ? (
+            <div className="mt-5 h-24 animate-pulse rounded-xl bg-white/[0.04]" aria-label="Reading the code" />
+          ) : null}
+          {planError ? <p className="mt-4 text-sm text-amber-200">{planError}</p> : null}
+          {suggestion ? (
+            <Advice suggestion={suggestion} useAi={useAi} onUseAi={setUseAi} planning={planning} />
+          ) : null}
+
           <div className="mt-5 grid gap-4 sm:grid-cols-3">
-            <label className="text-sm text-slate-300">
-              Break
+            <div className="text-sm text-slate-300">
+              <label htmlFor="run-target">Break</label>
               <select
+                id="run-target"
                 value={target}
                 onChange={(event) => setTarget(event.target.value as TargetService)}
                 className="mt-1.5 w-full rounded-lg bg-ink px-3 py-2 text-sm text-slate-100 outline-none ring-1 ring-inset ring-white/10 focus:ring-violet-500"
@@ -508,10 +565,11 @@ function ImportRun({
                 <option value="payment">Payment</option>
                 <option value="inventory">Inventory</option>
               </select>
-            </label>
-            <label className="text-sm text-slate-300">
-              Fault
+            </div>
+            <div className="text-sm text-slate-300">
+              <label htmlFor="run-fault">Fault</label>
               <select
+                id="run-fault"
                 value={fault}
                 onChange={(event) => setFault(event.target.value as FaultType)}
                 className="mt-1.5 w-full rounded-lg bg-ink px-3 py-2 text-sm text-slate-100 outline-none ring-1 ring-inset ring-white/10 focus:ring-violet-500"
@@ -522,21 +580,22 @@ function ImportRun({
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="text-sm text-slate-300">
-              Fault duration
+            </div>
+            <div className="text-sm text-slate-300">
+              <label htmlFor="run-duration">Fault duration</label>
               <select
+                id="run-duration"
                 value={duration}
                 onChange={(event) => setDuration(Number(event.target.value))}
                 className="mt-1.5 w-full rounded-lg bg-ink px-3 py-2 text-sm text-slate-100 outline-none ring-1 ring-inset ring-white/10 focus:ring-violet-500"
               >
-                {[15, 30, 60].map((seconds) => (
+                {Array.from(new Set([15, 30, 60, duration])).sort((a, b) => a - b).map((seconds) => (
                   <option key={seconds} value={seconds}>
                     {seconds} s
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
           </div>
           <p className="mt-2 text-xs text-slate-400">{FAULTS.find((item) => item.value === fault)!.hint}. 20 s baseline first, then recovery.</p>
 
@@ -549,6 +608,91 @@ function ImportRun({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+const TIMEOUT_TEXT = {
+  none: "No timeout set on dependency calls",
+  set: "Timeouts set on dependency calls",
+  unknown: "Dependency timeouts not detected",
+} as const;
+
+/** What static discovery found, and the suggested plan with its pass/fail limits. */
+function Advice({
+  suggestion,
+  useAi,
+  onUseAi,
+  planning,
+}: {
+  suggestion: PlanSuggestion;
+  useAi: boolean;
+  onUseAi: (value: boolean) => void;
+  planning: boolean;
+}) {
+  const { discovery, plan } = suggestion;
+  return (
+    <div className="mt-5 grid gap-4 lg:grid-cols-2">
+      <div className="rounded-xl bg-white/[0.03] p-4">
+        <p className="text-sm font-medium text-slate-300">What we found in the code</p>
+        <dl className="mt-3 space-y-2 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt className="text-slate-400">Framework</dt>
+            <dd className="text-slate-100">{discovery.framework ?? "Not found"}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-slate-400">Dependencies</dt>
+            <dd className="text-slate-100">{discovery.dependencies.length ? discovery.dependencies.join(", ") : "Not found"}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-slate-400">Routes</dt>
+            <dd className="text-right text-slate-100">
+              {discovery.endpoints.length
+                ? discovery.endpoints.map((item) => `${item.method} ${item.path}`).join(", ")
+                : "Not found"}
+            </dd>
+          </div>
+        </dl>
+        <p className={`mt-3 text-sm ${discovery.timeouts === "none" ? "text-amber-200" : "text-slate-300"}`}>
+          {TIMEOUT_TEXT[discovery.timeouts]}
+        </p>
+        {discovery.contract_problems.map((problem) => (
+          <p key={problem} className="mt-2 text-sm text-amber-200">
+            {problem}
+          </p>
+        ))}
+      </div>
+
+      <div className="rounded-xl bg-violet-500/10 p-4">
+        <p className="flex items-center gap-2 text-sm font-medium text-violet-200">
+          <Sparkles size={15} /> Suggested plan
+        </p>
+        <p className="mt-2 text-[15px] text-slate-100">{plan.rationale || "Default limits for this fault."}</p>
+        <p className="mt-2 text-sm text-slate-300">
+          Passes if p95 at most {plan.max_p95_latency_ms} ms, error rate at most {plan.max_error_rate_pct}% and recovery
+          within {plan.max_recovery_seconds} s during the fault.
+        </p>
+        <p className="mt-2 text-xs text-slate-400">
+          From {plan.planner_source} · plan {plan.plan_hash}
+        </p>
+        <label className="mt-4 flex items-start gap-2.5 text-sm text-slate-300">
+          <input
+            type="checkbox"
+            checked={useAi}
+            disabled={!suggestion.ai_available || planning}
+            onChange={(event) => onUseAi(event.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-violet-500"
+          />
+          <span>
+            Ask AI (Groq) for the plan
+            <span className="block text-xs text-slate-400">
+              {suggestion.ai_available
+                ? "Sends the framework, route and dependency names above. Never your code."
+                : "No AI key is configured on this server."}
+            </span>
+          </span>
+        </label>
+      </div>
     </div>
   );
 }

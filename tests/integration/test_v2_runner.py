@@ -314,8 +314,8 @@ def test_runner_boots_imported_app_and_gateway_faults_reach_it():
     assert runner_client.status_sync().json()["status"] == "idle"
 
 
-def test_runner_gives_the_app_no_secrets_and_a_read_only_tree():
-    """Boots a probe app that reports what it can see. It must find no secrets and be unable to write its code."""
+def test_runner_gives_the_app_no_secrets_and_a_fresh_copy():
+    """Boots a probe app that reports what it can see. No secrets, no other services, nothing left from earlier runs."""
     wait_idle()
     probe_main = b'''
 import os
@@ -331,12 +331,17 @@ def health():
 
 @app.get("/probe")
 def probe():
+    # The runner receives a fresh copy of the code for every run. Record whether
+    # an earlier run's change survived, then make one.
+    # Built from pieces so the marker text never appears in this source itself.
+    marker = "#" + "TAMPERED" + "-BY-PROBE"
+    with open("main.py") as handle:
+        tampered_before = marker in handle.read()
     try:
         with open("main.py", "a") as handle:
-            handle.write("# tampered")
-        writable = True
+            handle.write(chr(10) + marker + chr(10))
     except OSError:
-        writable = False
+        pass
     readable = {}
     for path in ("/data/chaospilot.db", "/proc/1/environ"):
         try:
@@ -355,8 +360,8 @@ def probe():
     leftover = os.path.exists("/tmp/marker")
     with open("/tmp/marker", "w") as handle:
         handle.write("x")
-    return {"env": sorted(os.environ), "writable": writable, "uid": os.getuid(), "readable": readable,
-            "reach": reach, "leftover": leftover}
+    return {"env": sorted(os.environ), "tampered_before": tampered_before, "uid": os.getuid(),
+            "readable": readable, "reach": reach, "leftover": leftover}
 '''
     import_id = "imp_testprobe0001"
     src = imports.IMPORTS_DIR / import_id / "src"
@@ -369,7 +374,6 @@ def probe():
     finally:
         runner_client.stop_sync()
     assert set(seen["env"]) <= {"PATH", "HOME", "PAYMENT_URL", "INVENTORY_URL", "PYTHONDONTWRITEBYTECODE", "LC_CTYPE"}
-    assert seen["writable"] is False
     assert seen["uid"] != 0
     assert seen["readable"]["/data/chaospilot.db"] is False
     assert seen["readable"]["/proc/1/environ"] is False
@@ -383,6 +387,8 @@ def probe():
     finally:
         runner_client.stop_sync()
     assert again["leftover"] is False
+    # Code changes made by one run never reach the next: each run gets a fresh copy.
+    assert again["tampered_before"] is False
 
 
 def run_body(import_id: str) -> dict:
@@ -466,3 +472,32 @@ def test_v1_experiments_still_need_the_operator_token():
     body = {"name": "v1", "target_service": "payment", "fault_type": "UNAVAILABLE", "params": {}, "duration_seconds": 10}
     assert httpx.post(f"{BACKEND}/api/v1/experiments", cookies=cookies, json=body, timeout=10).status_code == 401
     assert httpx.get(f"{BACKEND}/api/v1/metrics/live", cookies=cookies, timeout=5).status_code == 401
+
+
+def test_runner_has_no_shared_disk_with_the_backend():
+    """Altare cannot share disks between apps, so the runner gets code over the network only."""
+    wait_idle()
+    import_id = make_real_import("commit-a", SHA_A)
+    started = runner_client.start_sync(import_id)
+    try:
+        assert started.status_code == 200, started.text
+        where = runner_client.status_sync().json()
+        assert where["import_id"] == import_id
+    finally:
+        runner_client.stop_sync()
+
+
+def test_runner_rejects_an_unsafe_archive():
+    bad = io.BytesIO()
+    with tarfile.open(fileobj=bad, mode="w") as archive:
+        info = tarfile.TarInfo("../escape.py")
+        info.size = 1
+        archive.addfile(info, io.BytesIO(b"x"))
+    response = httpx.post(
+        f"{runner_client.RUNNER_URL}/internal/apps",
+        params={"import_id": "imp_unsafe0001"},
+        content=bad.getvalue(),
+        headers={"X-Runner-Control-Token": runner_client.TOKEN, "Content-Type": "application/x-tar"},
+        timeout=10,
+    )
+    assert response.status_code == 422

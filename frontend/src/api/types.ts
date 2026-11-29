@@ -63,6 +63,9 @@ export interface Experiment {
   import_id?: string | null;
   project?: string | null;
   commit_sha?: string | null;
+  github_login?: string | null;
+  plan?: ApprovedPlan | null;
+  evidence?: EvidenceCard | null;
 }
 
 export interface ExperimentList {
@@ -102,6 +105,7 @@ export interface CreateExperimentPayload {
   params: Record<string, number>;
   duration_seconds: number;
   import_id?: string;
+  plan?: ApprovedPlan;
 }
 
 // V2: GitHub sign-in and repository selection (contracts/api.md, "V2 slice 1").
@@ -140,4 +144,68 @@ export interface GithubImport {
   file_count: number;
   size_bytes: number;
   created_at: string;
+}
+
+// V2 advisor (contracts/api.md): discovery, plan suggestions, evidence and comparison.
+export interface Discovery {
+  framework: string | null;
+  endpoints: { method: string; path: string }[];
+  dependencies: string[];
+  timeouts: "none" | "set" | "unknown";
+  contract_ok: boolean;
+  contract_problems: string[];
+}
+
+export interface ApprovedPlan {
+  target_service: TargetService;
+  fault_type: FaultType;
+  duration_seconds: number;
+  max_p95_latency_ms: number;
+  max_error_rate_pct: number;
+  max_recovery_seconds: number;
+  rationale: string;
+  planner_source: string;
+  plan_hash: string;
+}
+
+export interface PlanSuggestion {
+  import_id: string;
+  discovery: Discovery;
+  plan: ApprovedPlan;
+  ai_available: boolean;
+}
+
+export interface EvidenceCard {
+  observation: string;
+  hypothesis: string | null;
+  recommendation: string;
+  confidence: string;
+  verification: string;
+  slo: {
+    status: "PASS" | "FAIL" | "NO DATA";
+    latency_ok: boolean | null;
+    error_rate_ok: boolean | null;
+    recovery_ok: boolean | null;
+    fault_p95_ms?: number | null;
+    fault_error_rate_pct?: number | null;
+    recovery_time_seconds?: number | null;
+  };
+}
+
+export interface RunSide {
+  experiment_id: string;
+  commit_sha: string | null;
+  plan_hash: string | null;
+  error_rate_pct: number | null;
+  p95_ms: number | null;
+  recovery_time_seconds: number | null;
+  slo_status: "PASS" | "FAIL" | "NO DATA";
+}
+
+export interface Comparison {
+  before: RunSide;
+  after: RunSide;
+  same_plan: boolean;
+  improvement: { error_rate_change_pct: number | null; p95_change_ms: number | null };
+  resilience_improved: boolean;
 }

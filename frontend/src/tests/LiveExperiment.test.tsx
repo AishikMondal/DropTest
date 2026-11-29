@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OperatorTokenProvider } from "../hooks/useOperatorToken";
@@ -67,3 +67,81 @@ describe("LiveExperiment", () => {
     expect(await screen.findByRole("button", { name: /enter operator token/i })).toBeInTheDocument();
   });
 });
+
+const EVIDENCE = {
+  observation: "During the unavailable fault on payment, the error rate rose from 0% to 100%.",
+  hypothesis: "Checkout has no fallback when payment fails, or waits on it too long.",
+  recommendation: "Add a timeout to the payment client.",
+  confidence: "Moderate (10 fault-phase samples; run longer for tail latency)",
+  verification: "Rerun plan 4f1c0a9b2d3e on the fix commit and compare. No code is changed automatically.",
+  slo: { status: "FAIL", latency_ok: true, error_rate_ok: false, recovery_ok: true, fault_p95_ms: 31, fault_error_rate_pct: 100, recovery_time_seconds: 2.1 },
+};
+
+const PLAN = {
+  target_service: "payment",
+  fault_type: "UNAVAILABLE",
+  duration_seconds: 10,
+  max_p95_latency_ms: 1500,
+  max_error_rate_pct: 5,
+  max_recovery_seconds: 10,
+  rationale: "",
+  planner_source: "rules",
+  plan_hash: "4f1c0a9b2d3e",
+};
+
+describe("LiveExperiment evidence", () => {
+  function stub(routes: Record<string, unknown>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const key = Object.keys(routes).find((route) => url === route || url.startsWith(`${route}?`));
+        if (!key) return response({ detail: "not found" }, 404);
+        return response(routes[key]);
+      }),
+    );
+  }
+
+  it("shows the evidence card for a finished run with a plan", async () => {
+    stub({
+      "/api/v1/experiments/exp_mine": { ...EXPERIMENT, plan: PLAN, evidence: EVIDENCE },
+      "/api/v1/experiments/exp_mine/observations": { experiment_id: "exp_mine", observations: [], count: 0 },
+      "/api/v1/experiments": { experiments: [], count: 0 },
+    });
+    renderLive();
+
+    expect(await screen.findByText(EVIDENCE.observation)).toBeInTheDocument();
+    expect(screen.getByText(EVIDENCE.hypothesis)).toBeInTheDocument();
+    expect(screen.getByText(/Error rate at most 5%/)).toBeInTheDocument();
+    expect(screen.getAllByText("FAIL").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/4f1c0a9b2d3e/).length).toBeGreaterThan(0);
+  });
+
+  it("compares with another commit of the same repository", async () => {
+    stub({
+      "/api/v1/experiments/exp_mine": { ...EXPERIMENT, plan: PLAN, evidence: EVIDENCE },
+      "/api/v1/experiments/exp_mine/observations": { experiment_id: "exp_mine", observations: [], count: 0 },
+      "/api/v1/experiments": {
+        count: 2,
+        experiments: [
+          { ...EXPERIMENT, plan: PLAN },
+          { ...EXPERIMENT, id: "exp_fix", name: "fix run", commit_sha: "b".repeat(40), plan: PLAN },
+        ],
+      },
+      "/api/v1/experiments/exp_mine/compare/exp_fix": {
+        before: { experiment_id: "exp_mine", commit_sha: "a".repeat(40), plan_hash: "4f1c0a9b2d3e", error_rate_pct: 100, p95_ms: 31, recovery_time_seconds: 2.1, slo_status: "FAIL" },
+        after: { experiment_id: "exp_fix", commit_sha: "b".repeat(40), plan_hash: "4f1c0a9b2d3e", error_rate_pct: 0, p95_ms: 30, recovery_time_seconds: 2.0, slo_status: "PASS" },
+        same_plan: true,
+        improvement: { error_rate_change_pct: -100, p95_change_ms: -1 },
+        resilience_improved: true,
+      },
+    });
+    renderLive();
+
+    fireEvent.change(await screen.findByLabelText(/compare with/i), { target: { value: "exp_fix" } });
+    expect(await screen.findByText(/resilience improved/i)).toBeInTheDocument();
+    expect(screen.getByText("bbbbbbb")).toBeInTheDocument();
+    expect(screen.getByText("-100%")).toBeInTheDocument();
+  });
+});
+

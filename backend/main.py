@@ -14,7 +14,9 @@ from pydantic import BaseModel, Field
 from experiment_manager import ConflictError, ExperimentManager, NotFoundError
 import github_auth
 from github_auth import router as github_router
+import advisor
 import imports
+import operator_auth
 from imports import router as imports_router
 
 REGISTRY_PATH = Path(os.getenv("SERVICE_REGISTRY", "/config/services.json"))
@@ -45,10 +47,11 @@ class ExperimentCreateRequest(BaseModel):
     params: dict = Field(default_factory=dict)
     duration_seconds: int
     import_id: str | None = None
+    plan: dict | None = None
 
 
 def _is_operator(x_operator_token: str | None) -> bool:
-    return bool(OPERATOR_TOKEN and x_operator_token and secrets.compare_digest(x_operator_token, OPERATOR_TOKEN))
+    return operator_auth.is_operator(x_operator_token)
 
 
 def require_operator(x_operator_token: str | None = Header(default=None)):
@@ -156,10 +159,31 @@ async def create_experiment(
     x_operator_token: str | None = Header(default=None),
 ):
     payload = request.model_dump()
+    plan = payload.pop("plan", None)
+    if plan is not None:
+        if payload.get("import_id") is None:
+            raise HTTPException(status_code=400, detail="a plan can only be attached to a run of an imported commit")
+        try:
+            choice = advisor.PlanChoice.model_validate(plan)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=f"invalid plan: {error}") from None
+        if (choice.target_service, choice.fault_type, choice.duration_seconds) != (
+            payload["target_service"], payload["fault_type"], payload["duration_seconds"]
+        ):
+            raise HTTPException(status_code=400, detail="the plan does not match the experiment's target, fault and duration")
+        # The server computes the hash, so equal hashes mean equal plans.
+        approved = choice.model_dump()
+        approved["planner_source"] = str(plan.get("planner_source") or "user")[:80]
+        approved["plan_hash"] = advisor.plan_hash(approved)
+        payload["plan"] = approved
     if payload.get("import_id") is None:
         # V1 sample-checkout experiments stay operator-only.
         payload.pop("import_id", None)
         require_operator(x_operator_token)
+    elif (found_import := imports.get_import(str(payload["import_id"]))) and found_import["owner"] == imports.LOCAL_OWNER:
+        # Uncommitted local code (from the CLI) runs only for the operator of this machine.
+        if not _is_operator(x_operator_token):
+            raise HTTPException(status_code=403, detail="local code runs only with the operator token")
     else:
         # Imported code runs for the signed-in user who consented to run that repository.
         session = github_auth._load_session(http_request)
@@ -202,6 +226,17 @@ def get_experiment_observations(
     visible_experiment(experiment_id, reader)
     obs = manager.get_observations(experiment_id, phase=phase)
     return {"experiment_id": experiment_id, "phase": phase, "observations": obs, "count": len(obs)}
+
+
+@app.get("/api/v1/experiments/{before_id}/compare/{after_id}")
+def compare_experiments(before_id: str, after_id: str, reader: Reader = Depends(experiment_reader)):
+    before = visible_experiment(before_id, reader)
+    after = visible_experiment(after_id, reader)
+    if not before.get("plan") or not after.get("plan"):
+        raise HTTPException(status_code=400, detail="both runs need an approved plan to compare")
+    if (before.get("project") or "").lower() != (after.get("project") or "").lower():
+        raise HTTPException(status_code=400, detail="both runs must be of the same repository")
+    return advisor.compare(before, after)
 
 
 @app.post("/api/v1/experiments/{experiment_id}/stop")
